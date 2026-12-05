@@ -341,6 +341,7 @@ the server's own note.
 | What you see | Usual cause | What to do |
 |--------------|-------------|------------|
 | "QueryFlow's server isn't running at this address", and `/api/v1/health` shows Vercel's 404 page | Root Directory is `apps/web`, or the deployment was made before `vercel.json` existed | Step 2, then step 5 |
+| The build fails after 3 seconds with `cd: apps/web: No such file or directory` | Root Directory is still `apps/web`, so the build already starts inside it. While a build fails, Vercel keeps serving the last good deployment, so the site looks unchanged | Step 2 (clear Root Directory, Framework Preset **Other**), then step 5 |
 | "QueryFlow isn't set up yet" and "its database isn't connected yet" | No database connected to this environment | Step 3, then step 5 |
 | "QueryFlow isn't set up yet" and "a required setting is missing" | No `APP_SECRET_KEY`, and the database password is too short to derive one | Step 4, then step 5 |
 | "QueryFlow isn't set up yet" and the server note mentions `CREATEDB` or `CREATEROLE` | The Neon role cannot create the `university` database or the two roles | In Neon's SQL Editor run `SELECT rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user;`. Both must be `t`. If not, use the owner role Neon created with the project, or the [explicit URLs](#explicit-urls) mode |
