@@ -1,0 +1,45 @@
+# QueryFlow API - pinned runtime and test dependencies (Python 3.11).
+#
+# Windows note: on machines with Smart App Control / WDAC enabled, unsigned native
+# extensions of very recent releases can be blocked ("An Application Control policy
+# has blocked this file"). Two pins below account for that:
+#   - cryptography is pinned to an established release;
+#   - SQLAlchemy can be installed as its pure-Python wheel when the compiled one is
+#     blocked:  pip download sqlalchemy==2.1.9 --no-deps --only-binary=:all: --platform any \
+#                   --implementation py --abi none --python-version 3.11 -d wheels
+#               pip install --force-reinstall --no-deps wheels/sqlalchemy-2.1.9-py3-none-any.whl
+
+# Web framework
+fastapi==0.165.1
+starlette==1.10.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+
+# Validation / settings
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+
+# Databases
+SQLAlchemy==2.1.9
+alembic==1.20.1
+psycopg[binary]==3.3.9
+pgserver==0.1.4            # embedded PostgreSQL for local dev/tests (QF_EMBEDDED_PG=1)
+
+# SQL policy gate
+sqlglot==30.38.0
+
+# Security
+bcrypt==5.1.0
+PyJWT==2.15.1
+cryptography==46.0.3
+
+# Model adapter, images, imports
+httpx==0.29.0
+pillow==13.0.0
+openpyxl==3.1.5
+
+# Tests / lint
+pytest==9.2.0
+pytest-asyncio==1.5.0
+ruff==0.17.6

@@ -1,0 +1,39 @@
+[project]
+name = "queryflow-api"
+version = "0.1.0"
+description = "QueryFlow API: AI-assisted database workspace (FastAPI modular monolith)."
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+  "B008",   # FastAPI Depends()/Query() in argument defaults
+  "UP007",  # keep Optional/Union spelling free
+  "UP017",  # datetime.timezone.utc is fine
+  "UP037",  # quoted annotations are used for TYPE_CHECKING imports
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q -p no:cacheprovider"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+filterwarnings = [
+  "ignore::DeprecationWarning:pgserver.*",
+  "ignore::DeprecationWarning:platformdirs.*",
+]
+markers = [
+  "live_model: calls the real model provider (requires QF_LIVE_MODEL=1)",
+]
