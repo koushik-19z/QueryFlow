@@ -4,6 +4,7 @@ import type { ResultColumn, TruncationReason } from "@/lib/api/types";
 import { copyText, downloadText, toCsv } from "@/lib/csv";
 import { formatCell, formatDuration, formatNumber, isNumericType } from "@/lib/format";
 import { Button } from "./Button";
+import { SegmentedControl } from "./Tabs";
 import { EmptyState, ErrorBanner, Spinner } from "./Feedback";
 import { cn } from "./cn";
 
@@ -212,9 +213,9 @@ export function ResultGrid({
   const hasColumns = columns.length > 0;
 
   return (
-    <div className={cn("flex min-h-0 flex-col overflow-hidden rounded-md border border-line bg-surface", className)} style={{ maxHeight }}>
+    <div className={cn("flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface", className)} style={{ maxHeight }}>
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-1.5 text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-4 py-2 text-xs text-muted">
         {loading ? (
           <Spinner size="sm" label="Running…" />
         ) : (
@@ -230,29 +231,19 @@ export function ResultGrid({
             Truncated
           </span>
         )}
-        {sort && <span>Sorted in the browser (rows shown only)</span>}
+        {sort && <span>Sorted here (only the rows shown)</span>}
         <div className="ml-auto flex items-center gap-1.5">
           {chartable && (
-            <div className="inline-flex overflow-hidden rounded-md border border-line-strong" role="group" aria-label="Result view">
-              <button
-                type="button"
-                aria-pressed={activeView === "table"}
-                onClick={() => setView("table")}
-                className={cn("inline-flex h-7 items-center gap-1 px-2 text-xs", activeView === "table" ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-sunken")}
-              >
-                <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Table
-              </button>
-              <button
-                type="button"
-                aria-pressed={activeView === "chart"}
-                onClick={() => setView("chart")}
-                className={cn("inline-flex h-7 items-center gap-1 border-l border-line-strong px-2 text-xs", activeView === "chart" ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-sunken")}
-              >
-                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-                Chart
-              </button>
-            </div>
+            <SegmentedControl<"table" | "chart">
+              size="sm"
+              label="Result view"
+              value={activeView}
+              onChange={setView}
+              options={[
+                { value: "table", label: "Table", icon: <Table2 /> },
+                { value: "chart", label: "Chart", icon: <BarChart3 /> },
+              ]}
+            />
           )}
           {exportFileName && (
             <Button size="sm" icon={<Download />} disabled={shown === 0 || loading} onClick={exportCsv} title="Download the rows shown as CSV">

@@ -1,13 +1,14 @@
-// Ask QueryFlow (F-004..F-006, F-022): natural language -> validated SQL draft -> run or approval.
+// Ask QueryFlow (F-004..F-006, F-022): a question in plain language -> a checked SQL suggestion -> run or approval.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Database, GraduationCap, History, KeyRound, Link2, MessageSquarePlus, RefreshCw, SendHorizontal, ShieldCheck, Sparkles } from "lucide-react";
-import { Badge, Button, cn, Dropdown, EmptyState, ErrorBanner, ErrorState, LoadingBlock, Select, Spinner, Textarea, useToast } from "@/components";
+import { ArrowUpRight, ChevronDown, Database, GraduationCap, History, KeyRound, Link2, MessagesSquare, Plus, RefreshCw, SendHorizontal, ShieldCheck, TerminalSquare } from "lucide-react";
+import { Badge, Button, cn, Dropdown, EmptyState, ErrorBanner, ErrorState, LoadingBlock, PageHeader, SegmentedControl, Skeleton, useToast } from "@/components";
 import { isApiError, type ApiError } from "@/lib/api/client";
 import { createSqlDraft, listSqlDrafts, regenerateSqlDraft } from "@/lib/api/endpoints";
 import type { SqlDraft } from "@/lib/api/types";
-import { formatRelativeTime, truncateText } from "@/lib/format";
+import { formatNumber, formatRelativeTime, truncateText } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
 import { useAskHandoff } from "@/lib/handoff";
 import { useDocumentTitle, useSchema, useSettings } from "@/lib/hooks";
 import { allTables } from "@/lib/schema";
@@ -15,15 +16,18 @@ import { useWorkspace } from "@/lib/workspace";
 import { DraftTurn } from "./DraftTurn";
 import { EXAMPLE_PROMPTS, loadConversationId, loadLearningMode, storeConversationId, storeLearningMode, type ExamplePrompt } from "./storage";
 
-const PROMPT_MAX = 2000;
+const QUESTION_MAX = 2000;
 
 type Action = { kind: "send"; prompt: string } | { kind: "regenerate"; draft: SqlDraft; feedback: string };
 type Mode = "read_only" | "read_write";
 
+const KIND_LABEL: Record<ExamplePrompt["kind"], string> = { read: "Look up", clarify: "Needs a detail", change: "Change (needs approval)", bangla: "Bangla" };
+const KIND_TONE = { read: "success", clarify: "info", change: "warning", bangla: "accent" } as const;
+
 function UserBubble({ text, pending = false }: { text: string; pending?: boolean }) {
   return (
     <div className="flex justify-end">
-      <div className={cn("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-sm text-accent-fg shadow-card", pending && "opacity-80")}>
+      <div className={cn("max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-[15px] text-ink-fg shadow-soft", pending && "opacity-80")}>
         <span className="sr-only">You asked: </span>
         {text}
       </div>
@@ -31,48 +35,53 @@ function UserBubble({ text, pending = false }: { text: string; pending?: boolean
   );
 }
 
-function SchemaContext({ connectionId }: { connectionId: string }) {
+function TablesCard({ connectionId }: { connectionId: string }) {
   const schema = useSchema(connectionId);
   const tables = allTables(schema.data);
   return (
-    <details className="group border-b border-line bg-surface">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2 text-xs text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
-        <ChevronDown className="h-3.5 w-3.5 -rotate-90 transition-transform group-open:rotate-0" aria-hidden="true" />
-        <span className="font-medium">Schema context used</span>
+    <details className="group mb-5 rounded-2xl bg-surface shadow-card ring-1 ring-line/70">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl px-5 py-3.5 text-sm hover:bg-sunken/50 [&::-webkit-details-marker]:hidden">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sunken text-muted ring-1 ring-line" aria-hidden="true">
+          <Database className="h-4 w-4" />
+        </span>
+        <span className="font-medium text-fg">Tables this answer can use</span>
         {schema.data && (
-          <span className="text-subtle">
-            {schema.data.table_count} tables · {schema.data.column_count} columns · version {schema.data.version}
+          <span className="text-xs text-muted">
+            {formatNumber(schema.data.table_count)} tables · {formatNumber(schema.data.column_count)} columns
           </span>
         )}
-        <span className="ml-auto hidden items-center gap-1 text-subtle sm:inline-flex">
+        <span className="ml-auto hidden items-center gap-1.5 text-xs text-muted sm:inline-flex">
           <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-          Metadata only. No row data, no credentials.
+          Only names and types are used, never your rows or passwords.
         </span>
+        <ChevronDown className="h-4 w-4 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
-      <div className="max-h-64 overflow-y-auto border-t border-line px-4 py-3">
+      <div className="max-h-72 overflow-y-auto px-5 pb-5 pt-1">
         {schema.isLoading ? (
-          <LoadingBlock label="Loading schema…" />
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading tables">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-24" />
+            ))}
+          </div>
         ) : schema.error ? (
-          <ErrorBanner error={schema.error} title="Could not load the schema" onRetry={() => void schema.refetch()} />
+          <ErrorBanner error={schema.error} title="Couldn't load your tables" onRetry={() => void schema.refetch()} />
         ) : tables.length === 0 ? (
-          <p className="text-xs text-muted">The connected database has no tables in the visible schemas.</p>
+          <p className="text-sm text-muted">This database has no tables yet.</p>
         ) : (
           <>
-            <p className="mb-2 text-xs text-muted">
-              The model is given exactly this: table and column names, types, keys and foreign keys of the current snapshot. Every table and column it writes is checked against the same snapshot by the server.
-            </p>
+            <p className="mb-3 text-xs text-muted">Answers can use these tables and columns. Every name in a suggested query is checked against this list by the server.</p>
             <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {tables.map((table) => (
-                <li key={table.qualified_name} className="rounded-md border border-line bg-canvas px-2.5 py-1.5">
+                <li key={table.qualified_name} className="rounded-xl bg-sunken/70 px-3 py-2 ring-1 ring-line/60">
                   <p className="font-mono text-xs font-semibold text-fg">{table.qualified_name}</p>
                   <ul className="mt-1 space-y-0.5">
                     {table.columns.map((column) => (
                       <li key={column.name} className="flex items-center gap-1.5 font-mono text-2xs">
                         <span className="inline-flex w-3 justify-center">
-                          {column.is_primary_key ? <KeyRound className="h-2.5 w-2.5 text-warning" aria-label="Primary key" /> : column.is_foreign_key ? <Link2 className="h-2.5 w-2.5 text-info" aria-label="Foreign key" /> : null}
+                          {column.is_primary_key ? <KeyRound className="h-2.5 w-2.5 text-warning" aria-label="Primary key" /> : column.is_foreign_key ? <Link2 className="h-2.5 w-2.5 text-info" aria-label="Linked to another table" /> : null}
                         </span>
                         <span className="truncate text-fg">{column.name}</span>
-                        <span className="ml-auto shrink-0 text-subtle">{column.type}</span>
+                        <span className="ml-auto shrink-0 text-muted">{column.type}</span>
                       </li>
                     ))}
                   </ul>
@@ -86,27 +95,74 @@ function SchemaContext({ connectionId }: { connectionId: string }) {
   );
 }
 
+function TeachMeToggle({ on, onChange }: { on: boolean; onChange(next: boolean): void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      title="Explains every answer step by step and shows all safety checks"
+      className={cn(
+        "inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium shadow-soft ring-1 transition-colors",
+        on ? "bg-accent-soft text-accent ring-accent/30" : "bg-surface text-fg ring-line-strong hover:bg-sunken",
+      )}
+    >
+      <GraduationCap className="h-4 w-4" aria-hidden="true" />
+      Teach me
+      <span className={cn("relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors", on ? "bg-brand" : "bg-line-strong")} aria-hidden="true">
+        <span className={cn("absolute h-4 w-4 rounded-full bg-white shadow transition-transform", on ? "translate-x-[18px]" : "translate-x-0.5")} />
+      </span>
+    </button>
+  );
+}
+
+function PendingCard({ kind }: { kind: Action["kind"] }) {
+  return (
+    <div role="status" aria-live="polite" className="rounded-2xl bg-surface px-5 py-5 shadow-card ring-1 ring-line/70">
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 animate-pulse items-center justify-center rounded-full bg-accent-soft text-accent" aria-hidden="true">
+          <TerminalSquare className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-base font-semibold">{kind === "regenerate" ? "Trying a different approach…" : "Working on your question…"}</p>
+          <p className="mt-0.5 text-xs text-muted">Writing a query and checking it for safety. Nothing runs yet.</p>
+        </div>
+      </div>
+      <div className="mt-4 space-y-2.5" aria-hidden="true">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-4 w-2/3" />
+      </div>
+    </div>
+  );
+}
+
 export default function AskPage() {
   useDocumentTitle("Ask QueryFlow");
   const { workspace, connection, connectionId, connectionsLoading, connectionsError, can } = useWorkspace();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const toast = useToast();
   const handoff = useAskHandoff();
   const settings = useSettings();
   const schema = useSchema(connectionId);
+  const { user } = useAuth();
+  // Conversations belong to one account: the stored thread is kept per user, workspace and database.
+  const storeScope = `${user?.id ?? "anon"}:${workspace.id}`;
 
-  const scope = `${workspace.id}:${connectionId ?? ""}`;
+  const scope = `${storeScope}:${connectionId ?? ""}`;
   const [conversation, setConversation] = useState<{ scope: string; id: string | null }>(() => ({
     scope,
-    id: connectionId && !handoff ? loadConversationId(workspace.id, connectionId) : null,
+    id: connectionId && !handoff ? loadConversationId(storeScope, connectionId) : null,
   }));
   // Switching workspace or connection switches to that scope's own thread.
   if (conversation.scope !== scope) {
-    setConversation({ scope, id: connectionId ? loadConversationId(workspace.id, connectionId) : null });
+    setConversation({ scope, id: connectionId ? loadConversationId(storeScope, connectionId) : null });
   }
   const conversationId = conversation.scope === scope ? conversation.id : null;
 
-  const [prompt, setPrompt] = useState(handoff?.prompt ?? "");
+  const [question, setQuestion] = useState(handoff?.prompt ?? "");
   const [mode, setMode] = useState<Mode>("read_only");
   const [learningMode, setLearningMode] = useState(loadLearningMode);
   const editedSql = useRef(new Map<string, string>());
@@ -136,7 +192,7 @@ export default function AskPage() {
     for (const draft of recent.data ?? []) {
       if (draft.connection_id !== connectionId) continue;
       const group = groups.get(draft.conversation_id);
-      // The list is newest first, so the last one seen per conversation is its opening prompt.
+      // The list is newest first, so the last one seen per conversation is its opening question.
       if (group) {
         group.first = draft;
         group.count += 1;
@@ -148,11 +204,11 @@ export default function AskPage() {
   const selectConversation = useCallback(
     (id: string | null) => {
       if (!connectionId) return;
-      storeConversationId(workspace.id, connectionId, id);
+      storeConversationId(storeScope, connectionId, id);
       editedSql.current.clear();
       setConversation({ scope, id });
     },
-    [connectionId, scope, workspace.id],
+    [connectionId, scope, storeScope],
   );
 
   // A stored conversation that no longer exists (deleted, or another account on this browser): start fresh.
@@ -181,10 +237,13 @@ export default function AskPage() {
       if (draft.conversation_id !== conversationId) selectConversation(draft.conversation_id);
       void queryClient.invalidateQueries({ queryKey: ["ask", "recent", workspace.id] });
       void queryClient.invalidateQueries({ queryKey: ["audit-events", workspace.id] });
+      void queryClient.invalidateQueries({ queryKey: ["overview", workspace.id] });
     },
-    onError: (_error, action) => {
+    onError: (error, action) => {
+      // The thread was removed or belongs to someone else: start a fresh one so "Try again" works.
+      if (action.kind === "send" && error.status === 404 && conversationId) selectConversation(null);
       // Give the text back so nothing the user typed is lost.
-      if (action.kind === "send") setPrompt((currentText) => (currentText.trim() === "" ? action.prompt : currentText));
+      if (action.kind === "send") setQuestion((currentText) => (currentText.trim() === "" ? action.prompt : currentText));
     },
   });
   const busy = request.isPending;
@@ -193,22 +252,22 @@ export default function AskPage() {
   function send(text: string) {
     const clean = text.trim();
     if (!clean || busy || !connectionId) return;
-    if (clean.length > PROMPT_MAX) {
-      toast.error(`Prompts can be at most ${PROMPT_MAX} characters.`);
+    if (clean.length > QUESTION_MAX) {
+      toast.error(`Questions can be at most ${QUESTION_MAX} characters.`);
       return;
     }
     request.mutate({ kind: "send", prompt: clean });
   }
 
   function submitComposer() {
-    if (!prompt.trim() || busy) return;
-    send(prompt);
-    setPrompt("");
+    if (!question.trim() || busy) return;
+    send(question);
+    setQuestion("");
   }
 
   function applyExample(example: ExamplePrompt) {
     if (example.needsWrite && can.edit) setMode("read_write");
-    setPrompt(example.prompt);
+    setQuestion(example.prompt);
     inputRef.current?.focus();
   }
 
@@ -226,8 +285,8 @@ export default function AskPage() {
     const element = inputRef.current;
     if (!element) return;
     element.style.height = "auto";
-    element.style.height = `${Math.min(200, Math.max(44, element.scrollHeight + 2))}px`;
-  }, [prompt]);
+    element.style.height = `${Math.min(200, Math.max(52, element.scrollHeight + 2))}px`;
+  }, [question]);
 
   useEffect(() => {
     if (handoff) inputRef.current?.focus();
@@ -235,197 +294,206 @@ export default function AskPage() {
 
   if (!connectionId) {
     return (
-      <div className="flex h-full items-center justify-center">
+      <div className="flex h-full items-center justify-center p-6">
         {connectionsLoading ? (
-          <LoadingBlock label="Loading connections…" />
+          <LoadingBlock label="Loading your databases…" />
         ) : connectionsError ? (
-          <ErrorState error={connectionsError} title="Could not load connections" />
+          <ErrorState error={connectionsError} title="Couldn't load your databases" />
         ) : (
-          <EmptyState
-            icon={<Database />}
-            title="No connection selected"
-            description="Ask QueryFlow needs a connected database to ground its SQL in."
-            action={
-              <Link to="/connections" className="qf-link text-sm">
-                Open Connections
-              </Link>
-            }
-          />
+          <div className="qf-card max-w-lg">
+            <EmptyState
+              icon={<Database />}
+              title="Connect a database first"
+              description="Ask QueryFlow answers questions about the tables in a connected database. Add or pick one to get started."
+              action={
+                <Button variant="primary" onClick={() => navigate("/connections")}>
+                  Open Databases
+                </Button>
+              }
+            />
+          </div>
         )}
       </div>
     );
   }
 
-  const modelConfigured = settings.data?.model.configured;
-  // The configured model can hand over to its fallback (daily quota); show who really answered last.
-  const answeredBy = drafts.length > 0 ? (drafts[drafts.length - 1].model?.model ?? null) : null;
+  const assistantReady = settings.data?.model.configured;
   const examples = EXAMPLE_PROMPTS.filter((example) => !example.needsWrite || can.edit);
   const showEmpty = drafts.length === 0 && !busy && !thread.isLoading && !(thread.error && !(isApiError(thread.error) && thread.error.status === 404));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5">
-        <div className="mr-auto min-w-0">
-          <h1 className="flex items-center gap-2 text-base">
-            <Sparkles className="h-4 w-4 text-accent" aria-hidden="true" />
-            Ask QueryFlow
-          </h1>
-          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            <span className="truncate">{connection?.display_name ?? "Connection"}</span>
-            <Badge tone="info">PostgreSQL</Badge>
-            {schema.data && <Badge>schema v{schema.data.version}</Badge>}
-            {settings.data && (
-              <span
-                className="hidden text-subtle md:inline"
-                title={`Configured model: ${settings.data.model.text_model}. Each answer names the model that actually produced it.`}
-              >
-                {answeredBy && answeredBy !== settings.data.model.text_model ? `${answeredBy} (answering for ${settings.data.model.text_model})` : `model: ${settings.data.model.text_model}`}
+      <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={busy}>
+        <div className="mx-auto w-full max-w-4xl px-4 pb-6 pt-6 sm:px-6">
+          <PageHeader
+            title="Ask QueryFlow"
+            description="Ask a question about your data in plain English or Bangla. You see the query and what it does before anything runs."
+            actions={
+              <>
+                <TeachMeToggle
+                  on={learningMode}
+                  onChange={(next) => {
+                    setLearningMode(next);
+                    storeLearningMode(next);
+                  }}
+                />
+                <Dropdown
+                  align="right"
+                  label="Recent conversations"
+                  trigger={
+                    <>
+                      <History className="h-4 w-4 text-muted" aria-hidden="true" />
+                      Recent
+                      <ChevronDown className="h-4 w-4 text-muted" aria-hidden="true" />
+                    </>
+                  }
+                  header={
+                    recentConversations.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-muted">{recent.isLoading ? "Loading…" : recent.error ? "Couldn't load recent conversations." : "No earlier conversations for this database yet."}</p>
+                    ) : undefined
+                  }
+                  menuClassName="w-80"
+                  items={recentConversations.map((group) => ({
+                    id: group.id,
+                    label: <span className="block max-w-[17rem] truncate">{truncateText(group.first.prompt || "Earlier question", 70)}</span>,
+                    description: `${group.count} ${group.count === 1 ? "answer" : "answers"} · ${formatRelativeTime(group.latestAt)}`,
+                    selected: group.id === conversationId,
+                    onSelect: () => selectConversation(group.id),
+                  }))}
+                />
+                <Button variant="primary" icon={<Plus />} disabled={busy || (!conversationId && drafts.length === 0)} onClick={() => selectConversation(null)}>
+                  New conversation
+                </Button>
+              </>
+            }
+          />
+
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 font-medium text-fg shadow-soft ring-1 ring-line/70">
+              <Database className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
+              {connection?.display_name ?? "Database"}
+            </span>
+            {can.edit ? (
+              <span>Answers only read data unless you switch to "Allow changes" below.</span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <Badge tone="info" dot>
+                  Read-only
+                </Badge>
+                You can look at data but not change it.
               </span>
             )}
-          </p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={learningMode}
-          onClick={() => {
-            const next = !learningMode;
-            setLearningMode(next);
-            storeLearningMode(next);
-          }}
-          className={cn(
-            "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
-            learningMode ? "border-accent/40 bg-accent-soft text-accent" : "border-line-strong bg-surface text-muted hover:bg-sunken hover:text-fg",
-          )}
-          title="Learning mode explains every generated query clause by clause and shows all validation checks"
-        >
-          <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
-          Learning mode {learningMode ? "on" : "off"}
-        </button>
-        <Dropdown
-          align="right"
-          label="Recent conversations"
-          triggerClassName="inline-flex h-7 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-xs font-medium shadow-sm hover:bg-sunken"
-          trigger={
-            <>
-              <History className="h-3.5 w-3.5" aria-hidden="true" />
-              Recent
-            </>
-          }
-          header={recentConversations.length === 0 ? <p className="px-3 py-2 text-xs text-muted">{recent.isLoading ? "Loading…" : recent.error ? "Could not load recent conversations." : "No earlier conversations on this connection."}</p> : undefined}
-          menuClassName="w-80"
-          items={recentConversations.map((group) => ({
-            id: group.id,
-            label: <span className="block max-w-[17rem] truncate">{truncateText(group.first.prompt, 70)}</span>,
-            description: `${group.count} ${group.count === 1 ? "turn" : "turns"} · ${formatRelativeTime(group.latestAt)}`,
-            selected: group.id === conversationId,
-            onSelect: () => selectConversation(group.id),
-          }))}
-        />
-        <Button size="sm" icon={<MessageSquarePlus />} disabled={busy || (!conversationId && drafts.length === 0)} onClick={() => selectConversation(null)}>
-          New conversation
-        </Button>
-      </header>
+          </div>
 
-      <SchemaContext connectionId={connectionId} />
+          <TablesCard connectionId={connectionId} />
 
-      <div className="min-h-0 flex-1 overflow-y-auto" aria-busy={busy}>
-        <div className="mx-auto w-full max-w-4xl space-y-4 px-4 py-5">
-          {modelConfigured === false && (
-            <div role="alert" className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-fg">
-              The AI model is not configured on this server (MODEL_API_KEY is missing), so drafts cannot be generated. SQL Studio and the visual tools still work.
-            </div>
-          )}
-
-          {thread.isLoading && <LoadingBlock label="Loading conversation…" />}
-          {thread.error && !(isApiError(thread.error) && thread.error.status === 404) ? (
-            <ErrorState error={thread.error} title="Could not load this conversation" onRetry={() => void thread.refetch()} />
-          ) : null}
-
-          {showEmpty && (
-            <div className="py-6 text-center">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-accent-soft text-accent" aria-hidden="true">
-                <Sparkles className="h-5 w-5" />
+          <div className="space-y-5">
+            {assistantReady === false && (
+              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-warning-soft px-5 py-4 text-sm text-fg ring-1 ring-warning/25">
+                <p className="min-w-0 flex-1">
+                  <span className="font-semibold">The query assistant isn't set up on this server yet, so questions can't be answered.</span> You can still write SQL yourself in SQL Studio, or ask an
+                  administrator to turn this on.
+                </p>
+                <Button size="sm" icon={<TerminalSquare />} onClick={() => navigate("/studio")}>
+                  Open SQL Studio
+                </Button>
               </div>
-              <h2 className="text-lg">Ask a question about your data</h2>
-              <p className="mx-auto mt-1 max-w-xl text-sm text-muted">
-                Describe what you need in English or Bangla. QueryFlow drafts PostgreSQL grounded in your schema, shows how it understood you, and the server validates every statement before anything runs.
-              </p>
-              <ul className="mx-auto mt-5 grid max-w-2xl gap-2 text-left sm:grid-cols-2" aria-label="Example prompts">
-                {examples.map((example) => (
-                  <li key={example.prompt}>
-                    <button
-                      type="button"
-                      onClick={() => applyExample(example)}
-                      className="flex h-full w-full flex-col gap-1 rounded-lg border border-line bg-surface px-3 py-2.5 text-left shadow-card transition-colors hover:border-accent/50 hover:bg-accent-soft/40"
-                    >
-                      <span className="flex items-center gap-1.5">
-                        <Badge tone={example.kind === "change" ? "warning" : example.kind === "clarify" ? "info" : example.kind === "bangla" ? "accent" : "success"}>
-                          {example.kind === "change" ? "Change (approval)" : example.kind === "clarify" ? "Clarification" : example.kind === "bangla" ? "Bangla" : "Read"}
-                        </Badge>
-                      </span>
-                      <span className="text-sm text-fg">{example.prompt}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+            )}
 
-          {drafts.map((draft, index) => {
-            const parent = draft.parent_draft_id ? drafts.find((d) => d.draft_id === draft.parent_draft_id) : undefined;
-            const regenerated = !!parent && parent.prompt === draft.prompt && index > 0;
-            return (
-              <div key={draft.draft_id} className="space-y-3">
-                {regenerated ? (
-                  <p className="flex items-center gap-2 text-2xs font-medium uppercase tracking-wide text-subtle">
-                    <span className="h-px flex-1 bg-line" aria-hidden="true" />
-                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                    Regenerated answer
-                    <span className="h-px flex-1 bg-line" aria-hidden="true" />
-                  </p>
-                ) : (
-                  <UserBubble text={draft.prompt} />
-                )}
-                <DraftTurn
-                  draft={draft}
-                  latest={index === drafts.length - 1}
-                  learningMode={learningMode}
-                  snapshot={schema.data}
-                  busy={busy}
-                  onReply={send}
-                  onRegenerate={(target, feedback) => request.mutate({ kind: "regenerate", draft: target, feedback })}
-                  onSqlChange={onSqlChange}
-                />
+            {thread.isLoading && (
+              <div className="space-y-3" role="status" aria-label="Loading conversation">
+                <Skeleton className="ml-auto h-11 w-2/3 rounded-2xl" />
+                <Skeleton className="h-64 w-full rounded-2xl" />
               </div>
-            );
-          })}
+            )}
+            {thread.error && !(isApiError(thread.error) && thread.error.status === 404) ? (
+              <ErrorState error={thread.error} title="Couldn't load this conversation" onRetry={() => void thread.refetch()} />
+            ) : null}
 
-          {pendingAction && (
-            <div className="space-y-3">
-              {pendingAction.kind === "send" && <UserBubble text={pendingAction.prompt} pending />}
-              <div role="status" aria-live="polite" className="flex items-center gap-3 rounded-lg border border-line bg-raised px-4 py-3 shadow-card">
-                <Spinner size="sm" />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-fg">{pendingAction.kind === "regenerate" ? "Writing a different draft…" : "Drafting SQL from your schema…"}</p>
-                  <p className="text-xs text-muted">Reading the request, generating a candidate, then validating it against server policy. Nothing is executed.</p>
+            {showEmpty && (
+              <section aria-labelledby="qf-ask-empty" className="rounded-2xl bg-surface px-6 py-8 text-center shadow-card ring-1 ring-line/70">
+                <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent" aria-hidden="true">
+                  <MessagesSquare className="h-5 w-5" />
                 </div>
-              </div>
-            </div>
-          )}
+                <h2 id="qf-ask-empty" className="text-xl font-semibold">
+                  What would you like to know?
+                </h2>
+                <p className="mx-auto mt-1.5 max-w-xl text-sm text-muted">
+                  Type a question below, or start with one of these. QueryFlow shows you the query, explains it in plain words, and the server checks it before anything runs.
+                </p>
+                <ul className="mx-auto mt-6 grid max-w-3xl gap-2.5 text-left sm:grid-cols-2" aria-label="Example questions">
+                  {examples.map((example) => (
+                    <li key={example.prompt}>
+                      <button
+                        type="button"
+                        onClick={() => applyExample(example)}
+                        className="group flex h-full w-full items-start gap-3 rounded-2xl bg-sunken/60 px-4 py-3 text-left ring-1 ring-line/70 transition-colors hover:bg-accent-soft hover:ring-brand/30"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <Badge tone={KIND_TONE[example.kind]} dot>
+                            {KIND_LABEL[example.kind]}
+                          </Badge>
+                          <span className="mt-1.5 block text-sm text-fg">{example.prompt}</span>
+                        </span>
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface text-muted ring-1 ring-line transition-colors group-hover:bg-brand-solid group-hover:text-brand-fg" aria-hidden="true">
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-          {request.isError && !busy && (
-            <ErrorBanner
-              error={request.error}
-              title={request.variables?.kind === "regenerate" ? "Could not regenerate the draft" : "Could not create a draft"}
-              onRetry={request.variables ? () => request.mutate(request.variables as Action) : undefined}
-            />
-          )}
-          <div ref={bottomRef} />
+            {drafts.map((draft, index) => {
+              const parent = draft.parent_draft_id ? drafts.find((d) => d.draft_id === draft.parent_draft_id) : undefined;
+              const regenerated = !!parent && parent.prompt === draft.prompt && index > 0;
+              return (
+                <div key={draft.draft_id} className="space-y-3">
+                  {regenerated ? (
+                    <p className="flex items-center gap-2 text-xs font-medium text-muted">
+                      <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                      <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      Another try
+                      <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                    </p>
+                  ) : (
+                    <UserBubble text={draft.prompt || "(question not kept)"} />
+                  )}
+                  <DraftTurn
+                    draft={draft}
+                    latest={index === drafts.length - 1}
+                    learningMode={learningMode}
+                    snapshot={schema.data}
+                    busy={busy}
+                    onReply={send}
+                    onRegenerate={(target, feedback) => request.mutate({ kind: "regenerate", draft: target, feedback })}
+                    onSqlChange={onSqlChange}
+                  />
+                </div>
+              );
+            })}
+
+            {pendingAction && (
+              <div className="space-y-3">
+                {pendingAction.kind === "send" && <UserBubble text={pendingAction.prompt} pending />}
+                <PendingCard kind={pendingAction.kind} />
+              </div>
+            )}
+
+            {request.isError && !busy && (
+              <ErrorBanner
+                error={request.error}
+                title={request.variables?.kind === "regenerate" ? "Couldn't try again" : "Couldn't answer that"}
+                onRetry={request.variables ? () => request.mutate(request.variables as Action) : undefined}
+              />
+            )}
+            <div ref={bottomRef} />
+          </div>
         </div>
       </div>
 
-      <div className="border-t border-line bg-surface px-4 py-3">
+      <div className="bg-canvas px-4 pb-4 pt-2 sm:px-6">
         <form
           className="mx-auto w-full max-w-4xl"
           onSubmit={(e) => {
@@ -434,22 +502,22 @@ export default function AskPage() {
           }}
         >
           {drafts.length > 0 && (
-            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5" aria-label="Example prompts">
+            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label="Example questions">
               {examples.map((example) => (
                 <button
                   key={example.prompt}
                   type="button"
                   onClick={() => applyExample(example)}
                   title={example.prompt}
-                  className="shrink-0 rounded-full border border-line bg-canvas px-2.5 py-1 text-2xs font-medium text-muted transition-colors hover:border-accent/50 hover:text-fg"
+                  className="shrink-0 rounded-full bg-surface px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-line transition-colors hover:bg-accent-soft hover:text-fg hover:ring-brand/30"
                 >
                   {example.label}
                 </button>
               ))}
             </div>
           )}
-          <div className="flex items-end gap-2">
-            <Textarea
+          <div className="rounded-2xl bg-surface p-2 shadow-card ring-1 ring-line/80 transition-shadow focus-within:ring-2 focus-within:ring-brand">
+            <textarea
               ref={inputRef}
               rows={1}
               aria-label={lastDraft?.status === "clarification_required" ? "Answer the question or ask something else" : "Ask a question about your data"}
@@ -458,12 +526,12 @@ export default function AskPage() {
                   ? "Answer the question above, or ask something else…"
                   : drafts.length > 0
                     ? "Ask a follow-up, for example: only for the EEE department"
-                    : "Ask in plain language, for example: Show the 10 students with the highest CGPA in CSE"
+                    : "Ask anything, for example: Show the 10 students with the highest CGPA in CSE"
               }
-              className="max-h-[200px] min-h-[44px] flex-1 resize-none"
-              value={prompt}
-              maxLength={PROMPT_MAX}
-              onChange={(e) => setPrompt(e.target.value)}
+              className="block max-h-[200px] min-h-[52px] w-full resize-none bg-transparent px-3 py-2.5 text-[15px] text-fg outline-none placeholder:text-subtle"
+              value={question}
+              maxLength={QUESTION_MAX}
+              onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
                 // Enter sends; Shift+Enter adds a line. Never send while an IME (for example Bangla) is composing.
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -472,34 +540,46 @@ export default function AskPage() {
                 }
               }}
             />
-            <Button type="submit" variant="primary" icon={<SendHorizontal />} loading={busy} disabled={prompt.trim() === "" || modelConfigured === false} className="h-11">
-              Send
-            </Button>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-subtle">
-            <span>
-              <span className="qf-kbd">Enter</span> to send · <span className="qf-kbd">Shift</span> + <span className="qf-kbd">Enter</span> for a new line
-            </span>
-            {can.edit ? (
-              <label className="inline-flex items-center gap-1.5">
-                <span>Mode</span>
-                <Select aria-label="Draft mode" wrapperClassName="w-52" className="h-7 py-0 text-xs" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-                  <option value="read_only">Read only (SELECT)</option>
-                  <option value="read_write">Allow change requests</option>
-                </Select>
-              </label>
-            ) : (
-              <span>Read only (your role is viewer)</span>
-            )}
-            {effectiveMode === "read_write" && <span className="text-warning">Changes are drafted for approval and never run directly.</span>}
-            {prompt.length > PROMPT_MAX - 200 && (
-              <span className={cn("ml-auto tabular-nums", prompt.length >= PROMPT_MAX && "text-danger")}>
-                {prompt.length} / {PROMPT_MAX}
+            <div className="flex flex-wrap items-center gap-2 px-1 pt-1">
+              {can.edit ? (
+                <SegmentedControl<Mode>
+                  size="sm"
+                  label="What answers may do"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "read_only", label: "Read only" },
+                    { value: "read_write", label: "Allow changes" },
+                  ]}
+                />
+              ) : (
+                <Badge tone="info" dot>
+                  Read-only
+                </Badge>
+              )}
+              <span className="hidden text-2xs text-muted md:inline">
+                {effectiveMode === "read_write" ? (
+                  <span className="text-warning">Changes are prepared for approval and never run on their own.</span>
+                ) : (
+                  <>
+                    <span className="qf-kbd">Enter</span> to send · <span className="qf-kbd">Shift</span> + <span className="qf-kbd">Enter</span> for a new line
+                  </>
+                )}
               </span>
-            )}
+              {question.length > QUESTION_MAX - 200 && (
+                <span className={cn("tabular-nums text-2xs text-muted", question.length >= QUESTION_MAX && "text-danger")}>
+                  {question.length} / {QUESTION_MAX}
+                </span>
+              )}
+              <Button type="submit" variant="primary" className="ml-auto" icon={<SendHorizontal />} loading={busy} disabled={question.trim() === "" || assistantReady === false}>
+                Ask
+              </Button>
+            </div>
           </div>
+          {effectiveMode === "read_write" && <p className="mt-1.5 text-2xs text-warning md:hidden">Changes are prepared for approval and never run on their own.</p>}
         </form>
       </div>
     </div>
   );
 }
+

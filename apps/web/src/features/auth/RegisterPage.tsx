@@ -43,7 +43,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="You get a personal workspace with the University demo database connected."
+      subtitle="You get your own workspace with a sample University database, so you can try everything right away."
       footer={
         <>
           Already have an account?{" "}
@@ -55,19 +55,19 @@ export default function RegisterPage() {
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
         <ErrorBanner error={error} />
-        <Field label="Name" htmlFor="reg-name" hint="Optional. Defaults to the part of your email before @.">
+        <Field label="Name" htmlFor="reg-name" hint="Optional. We use it to greet you.">
           <Input id="reg-name" autoComplete="name" value={displayName} maxLength={120} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ayesha Rahman" autoFocus />
         </Field>
         <Field label="Email" htmlFor="reg-email" required error={submitted ? emailError : null}>
           <Input id="reg-email" type="email" autoComplete="username" required value={email} invalid={submitted && !!emailError} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
         </Field>
-        <Field label="Password" htmlFor="reg-password" required error={submitted ? passwordError : null} hint="8-128 characters.">
+        <Field label="Password" htmlFor="reg-password" required error={submitted ? passwordError : null} hint="At least 8 characters.">
           <Input id="reg-password" type="password" autoComplete="new-password" required value={password} invalid={submitted && !!passwordError} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <Field label="Workspace name" htmlFor="reg-workspace" hint="Optional. You can create more workspaces later.">
           <Input id="reg-workspace" value={workspaceName} maxLength={80} onChange={(e) => setWorkspaceName(e.target.value)} placeholder={displayName.trim() ? `${displayName.trim()}'s Workspace` : "My Workspace"} autoComplete="off" />
         </Field>
-        <Button type="submit" variant="primary" className="w-full" loading={busy}>
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
           Create account
         </Button>
       </form>

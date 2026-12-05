@@ -37,55 +37,58 @@ const TableNodeView = memo(function TableNodeView({ id, data, selected }: NodePr
     <div
       style={{ width: NODE_WIDTH }}
       className={cn(
-        "overflow-hidden rounded-lg border bg-surface text-fg shadow-card transition-[opacity,box-shadow]",
-        selected ? "border-accent ring-2 ring-accent/40" : table.low ? "border-warning/60" : "border-line-strong",
+        "overflow-hidden rounded-2xl bg-surface text-fg shadow-card transition-[opacity,box-shadow]",
+        selected ? "shadow-pop ring-2 ring-brand" : table.low ? "ring-1 ring-warning/60" : "ring-1 ring-line hover:shadow-pop",
         dimmed && "opacity-35",
       )}
     >
-      <div className="relative flex items-center gap-2 border-b border-line bg-sunken px-2.5" style={{ height: HEADER_HEIGHT }}>
+      <div className="relative flex items-center gap-2 border-b border-line px-3" style={{ height: HEADER_HEIGHT }}>
         <Handle type="target" position={Position.Left} id="t:" isConnectable={false} className={HIDDEN_HANDLE} />
         <Handle type="source" position={Position.Right} id="s:" isConnectable={false} className={HIDDEN_HANDLE} />
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", selected ? "bg-brand" : "bg-chart-2")} aria-hidden="true" />
         {onSelect ? (
           <button
             type="button"
             onClick={() => onSelect(id)}
-            className="nodrag min-w-0 flex-1 truncate rounded text-left font-mono text-xs font-semibold hover:text-accent"
+            className="nodrag min-w-0 flex-1 truncate rounded-md text-left text-[13px] font-semibold hover:text-accent"
             title={table.schema ? `${table.schema}.${table.title}` : table.title}
             aria-label={`Table ${table.schema ? `${table.schema}.` : ""}${table.title}, ${table.columns.length} columns. Show details.`}
             aria-pressed={selected}
           >
-            {table.schema && <span className="font-normal text-subtle">{table.schema}.</span>}
-            {table.title || <span className="italic text-subtle">unnamed</span>}
+            {table.schema && <span className="font-normal text-muted">{table.schema}.</span>}
+            {table.title || <span className="italic text-muted">unnamed</span>}
           </button>
         ) : (
-          <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold" title={table.title}>
-            {table.schema && <span className="font-normal text-subtle">{table.schema}.</span>}
-            {table.title || <span className="italic text-subtle">unnamed</span>}
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={table.title}>
+            {table.schema && <span className="font-normal text-muted">{table.schema}.</span>}
+            {table.title || <span className="italic text-muted">unnamed</span>}
           </span>
         )}
-        {table.note && <span className={cn("shrink-0 text-2xs", table.low ? "font-medium text-warning" : "text-subtle")}>{table.note}</span>}
+        {table.note && (
+          <span className={cn("shrink-0 rounded-full px-2 py-px text-2xs", table.low ? "bg-warning-soft font-medium text-warning" : "bg-sunken text-muted")}>{table.note}</span>
+        )}
       </div>
       <ul className="pb-1.5">
-        {table.columns.length === 0 && <li className="px-2.5 py-1.5 text-2xs italic text-subtle">No columns</li>}
+        {table.columns.length === 0 && <li className="px-3 py-1.5 text-2xs italic text-muted">No columns</li>}
         {table.columns.map((column, index) => (
           <li
             key={`${column.name}-${index}`}
             style={{ height: ROW_HEIGHT }}
-            className={cn("relative flex items-center gap-1.5 px-2.5 text-2xs", column.low && "bg-warning-soft/70")}
+            className={cn("relative flex items-center gap-1.5 px-3 text-2xs", column.low && "bg-warning-soft/70", column.pk && !column.low && "bg-accent-soft/50")}
           >
             <Handle type="target" position={Position.Left} id={`t:${column.name}`} isConnectable={false} className={HIDDEN_HANDLE} />
             <Handle type="source" position={Position.Right} id={`s:${column.name}`} isConnectable={false} className={HIDDEN_HANDLE} />
             <span className="inline-flex w-3.5 shrink-0 justify-center">
               {column.pk ? (
-                <KeyRound className="h-3 w-3 text-warning" aria-label="Primary key" />
+                <KeyRound className="h-3 w-3 text-brand" role="img" aria-label="Primary key" />
               ) : column.fk ? (
-                <Link2 className="h-3 w-3 text-info" aria-label="Foreign key" />
+                <Link2 className="h-3 w-3 text-muted" role="img" aria-label="Links to another table" />
               ) : null}
             </span>
             <span className={cn("min-w-0 flex-1 truncate font-mono", column.pk ? "font-semibold text-fg" : "text-fg")} title={column.name}>
-              {column.name || <span className="italic text-subtle">unnamed</span>}
+              {column.name || <span className="italic text-muted">unnamed</span>}
             </span>
-            <span className="max-w-[45%] shrink-0 truncate font-mono text-subtle" title={`${column.type}${column.nullable ? "" : " NOT NULL"}${column.unique && !column.pk ? " UNIQUE" : ""}`}>
+            <span className="max-w-[45%] shrink-0 truncate font-mono text-muted" title={`${column.type}${column.nullable ? "" : " NOT NULL"}${column.unique && !column.pk ? " UNIQUE" : ""}`}>
               {column.type}
               {!column.nullable && !column.pk && <span aria-hidden="true"> *</span>}
             </span>
@@ -97,6 +100,10 @@ const TableNodeView = memo(function TableNodeView({ id, data, selected }: NodePr
 });
 
 const NODE_TYPES = { table: TableNodeView };
+
+/** Whole-diagram fit. The top leaves room for the search/toolbar row and the key that
+ *  float over the canvas, so no table header starts hidden under them. */
+const FIT_PADDING = { top: "112px", bottom: "40px", x: "6%" } as const;
 
 /** Resolves a design token (space separated RGB channels) to a concrete colour for SVG attributes. */
 export function tokenColor(name: string): string {
@@ -152,7 +159,7 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
     if (fitTimer.current !== null) window.clearTimeout(fitTimer.current);
     fitTimer.current = window.setTimeout(() => {
       fitTimer.current = null;
-      void flow.fitView({ padding: 0.15, maxZoom: 1.1, duration: 250 });
+      void flow.fitView({ padding: FIT_PADDING, maxZoom: 1.1, duration: 250 });
     }, 80);
   }
   useEffect(
@@ -189,10 +196,11 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
   const edges = useMemo<Edge[]>(() => {
     const byId = new Map(tables.map((t) => [t.id, t]));
     const base = tokenColor("--qf-subtle");
-    const accent = tokenColor("--qf-accent");
+    const accent = tokenColor("--qf-brand");
     const warning = tokenColor("--qf-warning");
     const labelFill = tokenColor("--qf-muted");
     const labelBg = tokenColor("--qf-surface");
+    const labelLine = tokenColor("--qf-line-strong");
     const result: Edge[] = [];
     for (const link of links) {
       const from = byId.get(link.from);
@@ -214,10 +222,10 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
         zIndex: active ? 2 : 0,
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color },
         style: { stroke: color, strokeWidth: active ? 2 : 1.5, strokeDasharray: link.low ? "5 4" : undefined, opacity: selectedId !== null && !active ? 0.3 : 1 },
-        labelStyle: { fill: labelFill, fontSize: 10, fontWeight: 600 },
-        labelBgStyle: { fill: labelBg, fillOpacity: 0.95 },
-        labelBgPadding: [4, 2],
-        labelBgBorderRadius: 4,
+        labelStyle: { fill: active ? accent : labelFill, fontSize: 10, fontWeight: 600 },
+        labelBgStyle: { fill: labelBg, fillOpacity: 1, stroke: active ? accent : labelLine, strokeWidth: 1 },
+        labelBgPadding: [7, 3],
+        labelBgBorderRadius: 999,
       });
     }
     return result;
@@ -235,7 +243,7 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
         scheduleFit();
       },
       fit() {
-        void flow.fitView({ padding: 0.15, maxZoom: 1.1, duration: 250 });
+        void flow.fitView({ padding: FIT_PADDING, maxZoom: 1.1, duration: 250 });
       },
       focus(id: string) {
         void flow.fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.15, duration: 400 });
@@ -253,7 +261,7 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
   }, [apiRef, tables, links, flow]);
 
   const miniMapColors = useMemo(
-    () => ({ node: tokenColor("--qf-line-strong"), selected: tokenColor("--qf-accent"), mask: theme === "dark" ? "rgba(13, 16, 23, 0.65)" : "rgba(226, 229, 235, 0.6)", bg: tokenColor("--qf-surface") }),
+    () => ({ node: tokenColor("--qf-chart-2"), selected: tokenColor("--qf-brand"), mask: theme === "dark" ? "rgba(20, 17, 15, 0.65)" : "rgba(242, 242, 240, 0.65)", bg: tokenColor("--qf-surface") }),
     [theme],
   );
 
@@ -269,7 +277,7 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
         onPaneClick={() => onSelect?.(null)}
         colorMode={theme}
         fitView
-        fitViewOptions={{ padding: 0.15, maxZoom: 1.1 }}
+        fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1.1 }}
         minZoom={0.15}
         maxZoom={2}
         nodesConnectable={false}
@@ -280,8 +288,8 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
         aria-label={ariaLabel ?? "Entity relationship diagram"}
         style={{ background: "transparent" }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={18} size={1} color={tokenColor("--qf-line-strong")} />
-        <Controls showInteractive={false} position="bottom-left" />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} color={tokenColor("--qf-line-strong")} />
+        <Controls showInteractive={false} position="bottom-left" className="!overflow-hidden !rounded-xl !shadow-soft !ring-1 !ring-line" />
         {showMiniMap && (
           <MiniMap
             pannable
@@ -291,7 +299,8 @@ function DiagramInner({ tables, links, selectedId = null, onSelect, apiRef, show
             bgColor={miniMapColors.bg}
             maskColor={miniMapColors.mask}
             nodeColor={(node) => (node.selected ? miniMapColors.selected : miniMapColors.node)}
-            nodeBorderRadius={4}
+            nodeBorderRadius={8}
+            className="!overflow-hidden !rounded-xl !shadow-soft !ring-1 !ring-line"
             style={{ width: 160, height: 110 }}
           />
         )}

@@ -1,6 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Code2, KeyRound, Link2, MessageSquareText, Table2, X } from "lucide-react";
-import { Badge, Button, IconButton } from "@/components";
+import { Badge, Button, IconButton, cn } from "@/components";
 import type { SchemaSnapshot, SchemaTable } from "@/lib/api/types";
 import { formatNumber } from "@/lib/format";
 import { openInAsk, openInStudio } from "@/lib/handoff";
@@ -39,59 +39,61 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
 
   return (
     <aside aria-label={`Details of ${table.qualified_name}`} className="flex h-full min-h-0 flex-col bg-surface">
-      <header className="flex items-start gap-2 border-b border-line px-4 py-3">
+      <header className="flex items-start gap-2 px-5 pb-3 pt-4">
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-mono text-sm" title={table.qualified_name}>
-            <span className="font-normal text-subtle">{table.schema}.</span>
+          <h2 className="truncate text-base font-semibold" title={table.qualified_name}>
+            <span className="font-normal text-muted">{table.schema}.</span>
             {table.name}
           </h2>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <Badge tone={table.schema === "sandbox" ? "accent" : "neutral"}>{table.schema}</Badge>
-            <Badge>{table.kind}</Badge>
-            <Badge>{table.columns.length} columns</Badge>
-            {table.row_estimate !== null && table.row_estimate >= 0 && <Badge>about {formatNumber(table.row_estimate)} rows</Badge>}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Badge size="md" tone={table.schema === "sandbox" ? "accent" : "neutral"}>
+              {table.schema}
+            </Badge>
+            <Badge size="md">{table.kind}</Badge>
+            <Badge size="md">{table.columns.length} columns</Badge>
+            {table.row_estimate !== null && table.row_estimate >= 0 && <Badge size="md">about {formatNumber(table.row_estimate)} rows</Badge>}
           </div>
         </div>
-        <IconButton label="Close table details" size="sm" onClick={onClose}>
+        <IconButton label="Close table details" size="sm" variant="circle" onClick={onClose}>
           <X />
         </IconButton>
       </header>
 
-      <div className="flex flex-wrap gap-2 border-b border-line px-4 py-3">
-        <Button size="sm" variant="primary" icon={<Table2 />} onClick={() => navigate(dataBrowserPath(table))}>
-          Open in Data browser
-        </Button>
-        <Button size="sm" icon={<Code2 />} onClick={() => openInStudio(navigate, { sql: selectStatement(table), title: `Select from ${table.name}` })}>
-          Insert SELECT into Studio
-        </Button>
+      <div className="flex flex-wrap gap-2 border-b border-line px-5 pb-4">
         <Button size="sm" variant="ghost" icon={<MessageSquareText />} onClick={() => openInAsk(navigate, { prompt: `Show the first 20 rows of ${sqlTableName(table)}` })}>
-          Ask about this table
+          Ask about it
+        </Button>
+        <Button size="sm" variant="outline" icon={<Code2 />} onClick={() => openInStudio(navigate, { sql: selectStatement(table), title: `Select from ${table.name}` })}>
+          Open in SQL Studio
+        </Button>
+        <Button size="sm" variant="primary" icon={<Table2 />} onClick={() => navigate(dataBrowserPath(table))}>
+          Browse rows
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
         {table.comment && <p className="text-sm text-muted">{table.comment}</p>}
 
         <section>
-          <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Columns</h3>
-          <ul className="divide-y divide-line rounded-md border border-line">
+          <h3 className="mb-2 text-xs font-semibold text-muted">Columns</h3>
+          <ul className="divide-y divide-line overflow-hidden rounded-xl ring-1 ring-line">
             {table.columns.map((column) => (
-              <li key={column.name} className="px-2.5 py-1.5 text-xs">
+              <li key={column.name} className={cn("px-3 py-2 text-xs", column.is_primary_key && "bg-accent-soft/50")}>
                 <div className="flex items-center gap-1.5">
                   <span className="inline-flex w-3.5 shrink-0 justify-center">
                     {column.is_primary_key ? (
-                      <KeyRound className="h-3 w-3 text-warning" aria-label="Primary key" />
+                      <KeyRound className="h-3 w-3 text-brand" role="img" aria-label="Primary key" />
                     ) : column.is_foreign_key ? (
-                      <Link2 className="h-3 w-3 text-info" aria-label="Foreign key" />
+                      <Link2 className="h-3 w-3 text-muted" role="img" aria-label="Links to another table" />
                     ) : null}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono font-medium text-fg">{column.name}</span>
                   <span className="shrink-0 font-mono text-muted">{column.type}</span>
                 </div>
-                <div className="ml-5 mt-0.5 flex flex-wrap gap-x-2 text-2xs text-subtle">
-                  <span>{column.nullable ? "nullable" : "not null"}</span>
+                <div className="ml-5 mt-0.5 flex flex-wrap gap-x-2 text-2xs text-muted">
+                  <span>{column.nullable ? "can be empty" : "required"}</span>
                   {column.is_unique && !column.is_primary_key && <span>unique</span>}
-                  {column.is_identity && <span>identity</span>}
+                  {column.is_identity && <span>auto-numbered</span>}
                   {column.default !== null && <span className="font-mono">default {column.default}</span>}
                 </div>
               </li>
@@ -100,9 +102,9 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
         </section>
 
         <section>
-          <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">References ({table.foreign_keys.length})</h3>
+          <h3 className="mb-2 text-xs font-semibold text-muted">Links to ({table.foreign_keys.length})</h3>
           {table.foreign_keys.length === 0 ? (
-            <p className="text-xs text-muted">This table has no foreign keys.</p>
+            <p className="text-xs text-muted">This table doesn't point to any other table.</p>
           ) : (
             <ul className="space-y-1.5">
               {table.foreign_keys.map((fk) => {
@@ -115,7 +117,7 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
                       {target}
                     </button>
                     <span className="font-mono text-muted"> ({fk.ref_columns.join(", ")})</span>
-                    <span className="block text-2xs text-subtle">
+                    <span className="block text-2xs text-muted">
                       on delete {fk.on_delete.toLowerCase()}, on update {fk.on_update.toLowerCase()}
                     </span>
                   </li>
@@ -126,9 +128,9 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
         </section>
 
         <section>
-          <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Referenced by ({referencedBy.length})</h3>
+          <h3 className="mb-2 text-xs font-semibold text-muted">Linked from ({referencedBy.length})</h3>
           {referencedBy.length === 0 ? (
-            <p className="text-xs text-muted">No other table references this one.</p>
+            <p className="text-xs text-muted">No other table points to this one.</p>
           ) : (
             <ul className="space-y-1.5">
               {referencedBy.map((ref) => (
@@ -145,13 +147,13 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
 
         {secondaryIndexes.length > 0 && (
           <section>
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Indexes ({secondaryIndexes.length})</h3>
+            <h3 className="mb-2 text-xs font-semibold text-muted">Indexes ({secondaryIndexes.length})</h3>
             <ul className="space-y-1">
               {secondaryIndexes.map((index) => (
                 <li key={index.name} className="text-xs" title={index.definition}>
                   <span className="font-mono text-fg">{index.name}</span>
                   <span className="font-mono text-muted"> ({index.columns.join(", ")})</span>
-                  {index.unique && <span className="ml-1 text-subtle">unique</span>}
+                  {index.unique && <span className="ml-1 text-muted">unique</span>}
                 </li>
               ))}
             </ul>
@@ -160,7 +162,7 @@ export function TableDetails({ table, snapshot, onClose, onFocusTable }: TableDe
 
         {table.check_constraints.length > 0 && (
           <section>
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Checks</h3>
+            <h3 className="mb-2 text-xs font-semibold text-muted">Rules on values</h3>
             <ul className="space-y-1">
               {table.check_constraints.map((check) => (
                 <li key={check.name} className="break-words font-mono text-2xs text-muted">

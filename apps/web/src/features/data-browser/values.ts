@@ -20,6 +20,30 @@ export function kindOfType(type: string | null | undefined): ValueKind {
   return "text";
 }
 
+/** Plain word for a kind of value ("number", "date", "yes / no"). */
+export function typeWord(kind: ValueKind): string {
+  switch (kind) {
+    case "integer":
+      return "whole number";
+    case "number":
+      return "number";
+    case "boolean":
+      return "yes / no";
+    case "date":
+      return "date";
+    case "datetime":
+      return "date and time";
+    case "time":
+      return "time of day";
+    case "json":
+      return "structured data";
+    case "uuid":
+      return "unique ID";
+    default:
+      return "text";
+  }
+}
+
 export type ParseResult = { ok: true; value: JsonValue } | { ok: false; message: string };
 
 const INTEGER = /^[+-]?\d+$/;
@@ -113,7 +137,7 @@ export const OP_LABELS: Record<FilterOp, string> = {
   starts_with: "starts with",
   ends_with: "ends with",
   in: "is one of",
-  is_null: "is empty (NULL)",
+  is_null: "is empty",
   is_not_null: "is not empty",
 };
 
@@ -127,9 +151,9 @@ export const OP_SYMBOLS: Record<FilterOp, string> = {
   contains: "contains",
   starts_with: "starts with",
   ends_with: "ends with",
-  in: "in",
-  is_null: "is NULL",
-  is_not_null: "is not NULL",
+  in: "is one of",
+  is_null: "is empty",
+  is_not_null: "is not empty",
 };
 
 const TEXT_OPS: FilterOp[] = ["contains", "starts_with", "ends_with"];

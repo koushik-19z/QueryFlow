@@ -10,7 +10,7 @@ export const MAX_COLUMNS = 100;
 export type DelimiterChoice = "auto" | "comma" | "semicolon" | "tab" | "pipe";
 
 export const DELIMITERS: { id: DelimiterChoice; label: string; value: string | null }[] = [
-  { id: "auto", label: "Detect automatically", value: null },
+  { id: "auto", label: "Work it out for me", value: null },
   { id: "comma", label: "Comma  ,", value: "," },
   { id: "semicolon", label: "Semicolon  ;", value: ";" },
   { id: "tab", label: "Tab", value: "\t" },
@@ -193,17 +193,19 @@ export function checkMapping(mapping: Mapping, existingSandboxTables: ReadonlySe
       const problem = identifierProblem(c.name, "column name");
       if (problem) issues.errors.push(problem);
       else if ((counts.get(c.name) ?? 0) > 1) issues.errors.push(`Another included column is also named ${c.name}.`);
-      else if (c.name === "id" && mapping.addIdColumn) issues.errors.push("The generated key column is named id. Rename this column or turn the generated key off.");
+      else if (c.name === "id" && mapping.addIdColumn) issues.errors.push("The automatic row ID is also called id. Rename this column, or turn the automatic row ID off.");
       issues.nameInvalid = issues.errors.length > 0;
 
       if (!c.nullable && c.nullCount > 0) {
-        issues.errors.push(`${c.nullCount} empty ${c.nullCount === 1 ? "value" : "values"} in the file. Allow NULL or the import will be rejected.`);
+        issues.errors.push(`${c.nullCount} empty ${c.nullCount === 1 ? "cell" : "cells"} in the file. Tick "Can be empty", or the import will stop.`);
       }
       if (c.type !== "text") {
         const samples = c.sampleValues.filter((v): v is string => v !== null && v.trim() !== "");
         const bad = samples.filter((v) => !looksLike(c.type, v));
         if (bad.length > 0) {
-          issues.warnings.push(`${bad.length} of ${samples.length} sample values (for example "${bad[0]}") may not convert to ${c.type}. The server checks every row and rejects the import if one fails.`);
+          issues.warnings.push(
+            `${bad.length} of ${samples.length} sample values (for example "${bad[0]}") don't look like ${typeLabel(c.type).toLowerCase()}. If any row doesn't fit, the import stops and nothing is saved. "Text" always works.`,
+          );
         }
       }
     }
@@ -222,6 +224,22 @@ export function checkMapping(mapping: Mapping, existingSandboxTables: ReadonlySe
 
 export function toColumnSpecs(mapping: Mapping): ImportColumnSpec[] {
   return mapping.columns.map((c) => ({ source_name: c.sourceName, name: c.name, type: c.type, nullable: c.nullable, include: c.include }));
+}
+
+/** Plain-language name and one-line explanation of each column type, for the mapping dropdown. */
+export const TYPE_WORDS: Record<ImportColumnType, { label: string; help: string }> = {
+  text: { label: "Text", help: "Any words or characters. Safe choice when unsure." },
+  integer: { label: "Whole number", help: "Numbers without decimals, like 42." },
+  bigint: { label: "Large whole number", help: "Whole numbers above about 2 billion." },
+  numeric: { label: "Decimal number", help: "Numbers with decimals, like 3.75." },
+  boolean: { label: "Yes / no", help: "true/false, yes/no or 1/0." },
+  date: { label: "Date", help: "A calendar day, like 2026-12-05." },
+  timestamp: { label: "Date and time", help: "A day and a time, like 2026-12-05 14:30." },
+  timestamptz: { label: "Date and time (with time zone)", help: "Date and time stored with its time zone." },
+};
+
+export function typeLabel(type: ImportColumnType): string {
+  return TYPE_WORDS[type]?.label ?? type;
 }
 
 const SQL_TYPES: Record<ImportColumnType, string> = {

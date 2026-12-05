@@ -7,6 +7,8 @@ import type { SqlEditorProps } from "./SqlEditor";
 
 setupMonaco();
 
+// Editor colours (warm light / dark, orange accents) are defined once in setupMonaco().
+
 type StandaloneEditor = Parameters<OnMount>[0];
 
 const MARKER_OWNER = "queryflow";
@@ -115,7 +117,7 @@ export default function SqlEditorImpl({ value, onChange, readOnly = false, snaps
           endColumn: Math.max(endColumn, startColumn + 1),
           message: marker.message,
           severity: SEVERITY[marker.severity] ?? monaco.MarkerSeverity.Error,
-          source: "QueryFlow policy",
+          source: "QueryFlow checks",
         };
       }),
     );

@@ -1,9 +1,9 @@
-// Review workspace for one schema proposal: source image and live diagram on the left, the editable
-// proposal, DDL preview and the approve / reject decision on the right.
+// Review screen for one set of suggested tables: the picture and a live diagram on the left, the editable
+// tables, the SQL preview and the approve / reject decision on the right.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, CheckCircle2, FileCode2, MessageSquareText, RotateCcw, Save, ShieldAlert, Table2, Workflow, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, FileCode2, Link2, MessageSquareText, RotateCcw, Save, ShieldAlert, Table2, Workflow, XCircle } from "lucide-react";
 import {
   ApprovalModal,
   Badge,
@@ -13,8 +13,11 @@ import {
   ErrorBanner,
   Field,
   Modal,
+  Page,
   PolicyChecks,
   RiskBadge,
+  SectionCard,
+  StatCard,
   Table,
   TabPanel,
   Tabs,
@@ -33,11 +36,11 @@ import { openInAsk } from "@/lib/handoff";
 import { useWorkspace } from "@/lib/workspace";
 import { SchemaDiagram, type DiagramApi } from "../erd/Diagram";
 import { dataBrowserPath } from "../erd/TableDetails";
-import { AssetImage, ReviewStateBadge, WarningList } from "./parts";
+import { AssetImage, ConfidenceChip, ReviewStateBadge, Stepper, WarningList } from "./parts";
 import { ProposalEditor } from "./ProposalEditor";
-import { countLowConfidence, findIssues, percent, proposalToDiagram, SOURCE_TYPE_LABEL } from "./proposalModel";
+import { countLowConfidence, findIssues, proposalToDiagram, SOURCE_TYPE_LABEL } from "./proposalModel";
 
-const ASK_PROMPT_MAX = 2000;
+const ASK_QUESTION_MAX = 2000;
 
 function RejectModal({ open, busy, error, onClose, onReject }: { open: boolean; busy: boolean; error: unknown; onClose(): void; onReject(reason: string): void }) {
   const [reason, setReason] = useState("");
@@ -51,8 +54,8 @@ function RejectModal({ open, busy, error, onClose, onReject }: { open: boolean; 
     <Modal
       open={open}
       onClose={onClose}
-      title="Reject this proposal"
-      description="The proposal is closed and nothing is created. The reason is recorded in the audit log."
+      title="Reject these tables"
+      description="Nothing is created, and this can't be reopened. Your reason is kept in the activity log."
       size="sm"
       dismissable={!busy}
       footer={
@@ -61,7 +64,7 @@ function RejectModal({ open, busy, error, onClose, onReject }: { open: boolean; 
             Cancel
           </Button>
           <Button variant="danger" loading={busy} disabled={!valid} onClick={() => onReject(trimmed)}>
-            Reject proposal
+            Reject
           </Button>
         </>
       }
@@ -72,11 +75,11 @@ function RejectModal({ open, busy, error, onClose, onReject }: { open: boolean; 
           if (valid && !busy) onReject(trimmed);
         }}
       >
-        <Field label="Reason" htmlFor={id} required hint={`${trimmed.length} / 500 (at least 3 characters)`}>
-          <Textarea id={id} autoFocus rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: the diagram is for a different project" />
+        <Field label="Why?" htmlFor={id} required hint={`${trimmed.length} / 500 (at least 3 characters)`}>
+          <Textarea id={id} autoFocus rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: this diagram is for a different project" />
         </Field>
       </form>
-      <ErrorBanner className="mt-3" error={error} title="Could not reject the proposal" />
+      <ErrorBanner className="mt-3" error={error} title="Couldn't reject this" />
     </Modal>
   );
 }
@@ -84,13 +87,9 @@ function RejectModal({ open, busy, error, onClose, onReject }: { open: boolean; 
 function SampleRows({ sample }: { sample: NonNullable<ProposalBody["sample_rows"]> }) {
   if (sample.columns.length === 0) return null;
   return (
-    <section aria-labelledby="qf-proposal-sample">
-      <h2 id="qf-proposal-sample" className="mb-1 text-sm font-semibold">
-        Rows read from the screenshot <span className="font-normal text-muted">({sample.rows.length})</span>
-      </h2>
-      <p className="mb-2 text-xs text-muted">Shown so you can check the column types. These rows are never inserted; approval creates empty tables.</p>
-      <div className="max-h-56 overflow-auto rounded-lg border border-line">
-        <Table>
+    <SectionCard title={`Rows we read from the screenshot (${sample.rows.length})`} subtitle="Shown so you can check the column types. These rows are not copied; approving creates empty tables." bodyClassName="px-0 pb-2 pt-3">
+      <div className="max-h-56 overflow-auto">
+        <Table aria-label="Rows read from the screenshot">
           <THead>
             <tr>
               {sample.columns.map((column, i) => (
@@ -103,7 +102,7 @@ function SampleRows({ sample }: { sample: NonNullable<ProposalBody["sample_rows"
               <tr key={r}>
                 {sample.columns.map((_, c) => (
                   <TD key={c} className="whitespace-nowrap font-mono text-xs">
-                    {row[c] === null || row[c] === undefined ? <span className="italic text-subtle">NULL</span> : row[c]}
+                    {row[c] === null || row[c] === undefined ? <span className="italic text-muted">empty</span> : row[c]}
                   </TD>
                 ))}
               </tr>
@@ -111,12 +110,12 @@ function SampleRows({ sample }: { sample: NonNullable<ProposalBody["sample_rows"
           </TBody>
         </Table>
       </div>
-    </section>
+    </SectionCard>
   );
 }
 
 export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Proposal; fileName: string; onBack(): void }) {
-  const { workspace, can } = useWorkspace();
+  const { workspace, connection, can } = useWorkspace();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -135,6 +134,7 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
   const issues = useMemo(() => findIssues(body), [body]);
   const lowCount = useMemo(() => countLowConfidence(body, threshold), [body, threshold]);
   const diagram = useMemo(() => proposalToDiagram(body, threshold), [body, threshold]);
+  const databaseName = connection && connection.id === proposal.connection_id ? connection.display_name : "the connected database";
 
   // Adopt the server's version whenever it changes underneath us (saved, decided elsewhere) and we have no local edits.
   const adopted = useRef(savedJson);
@@ -190,9 +190,10 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
       // New sandbox tables: every schema snapshot and connection summary is now stale.
       void queryClient.invalidateQueries({ queryKey: ["schema"] });
       void queryClient.invalidateQueries({ queryKey: ["connections"] });
+      void queryClient.invalidateQueries({ queryKey: ["overview", workspace.id] });
       setApproveOpen(false);
-      if (response.execution.status === "succeeded") toast.success(`Created ${pluralize(response.execution.created_tables.length, "table")} in sandbox.`);
-      else toast.error(response.execution.error?.message ?? "DDL execution failed.");
+      if (response.execution.status === "succeeded") toast.success(`Created ${pluralize(response.execution.created_tables.length, "table")} in Imported tables.`);
+      else toast.error(response.execution.error?.message ?? "The tables couldn't be created.");
     },
     onError: () => {
       // The stored proposal may now carry a failed execution or a cleared preview.
@@ -208,7 +209,7 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
       refreshLists();
       setRejectOpen(false);
       setApproveOpen(false);
-      toast.success("Proposal rejected. Nothing was created.");
+      toast.success("Rejected. Nothing was created.");
     },
   });
 
@@ -218,7 +219,7 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
     if (!dirty || issues.messages.length > 0 || working) return;
     try {
       await save.mutateAsync(body);
-      toast.success("Edits saved. Generate a new DDL preview before approving.");
+      toast.success("Changes saved. Preview the SQL again before approving.");
     } catch {
       // shown in the banner
     }
@@ -237,7 +238,7 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
   }
 
   function back() {
-    if (dirty && !window.confirm("You have unsaved edits to this proposal. Leave without saving?")) return;
+    if (dirty && !window.confirm("You have unsaved changes. Leave without saving them?")) return;
     onBack();
   }
 
@@ -245,330 +246,358 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
   const execution = proposal.execution;
   const taskText = body.task_text?.trim() ?? "";
   const createdTables = execution?.status === "succeeded" ? execution.created_tables : [];
+  const step = proposal.review_state === "approved" ? 4 : dirty || !ddl ? 1 : 3;
+  const tableWord = ddl ? pluralize(ddl.tables.length, "table") : pluralize(body.entities.length, "table");
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5">
+    <Page wide>
+      <div className="mb-5">
         <Button size="sm" variant="ghost" icon={<ArrowLeft />} onClick={back}>
-          All proposals
+          All pictures
         </Button>
-        <div className="mr-auto min-w-0">
-          <h1 className="truncate text-base" title={fileName}>
+      </div>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-[26px] font-semibold leading-tight tracking-tight sm:text-[30px]" title={fileName}>
             {fileName}
           </h1>
-          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+          <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-sm text-muted">
             <ReviewStateBadge state={proposal.review_state} />
-            <Badge tone="info">{SOURCE_TYPE_LABEL[body.source_type] ?? body.source_type}</Badge>
-            <Badge>Target schema: {proposal.target_schema}</Badge>
-            {body.entities.length > 0 && (
-              <Badge tone={lowCount > 0 ? "warning" : "success"}>
-                Confidence {percent(proposal.confidence_summary.overall)}
-                {lowCount > 0 ? ` · ${lowCount} low` : ""}
+            <Badge>{SOURCE_TYPE_LABEL[body.source_type] ?? body.source_type}</Badge>
+            {body.entities.length > 0 && <ConfidenceChip value={proposal.confidence_summary.overall} threshold={threshold} />}
+            {dirty && (
+              <Badge tone="warning" dot>
+                Unsaved changes
               </Badge>
             )}
-            {dirty && <Badge tone="warning">Unsaved edits</Badge>}
           </p>
         </div>
-        {!readOnly && (
-          <>
-            <Button size="sm" variant="ghost" icon={<RotateCcw />} disabled={!dirty || working} onClick={() => setBody(proposal.proposal)}>
-              Discard edits
+        <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && (
+            <>
+              <Button variant="ghost" icon={<RotateCcw />} disabled={!dirty || working} onClick={() => setBody(proposal.proposal)}>
+                Undo changes
+              </Button>
+              <Button icon={<Save />} loading={save.isPending} disabled={!dirty || issues.messages.length > 0 || working} onClick={() => void saveEdits()}>
+                Save changes
+              </Button>
+            </>
+          )}
+          {draft && (
+            <Button
+              variant="primary"
+              icon={<FileCode2 />}
+              loading={preview.isPending}
+              disabled={issues.messages.length > 0 || working || body.entities.length === 0}
+              onClick={() => void generatePreview()}
+            >
+              {dirty ? "Save and preview SQL" : ddl ? "Refresh SQL preview" : "Preview SQL"}
             </Button>
-            <Button size="sm" icon={<Save />} loading={save.isPending} disabled={!dirty || issues.messages.length > 0 || working} onClick={() => void saveEdits()}>
-              Save edits
-            </Button>
-          </>
-        )}
-        {draft && (
-          <Button
-            size="sm"
-            variant="primary"
-            icon={<FileCode2 />}
-            loading={preview.isPending}
-            disabled={issues.messages.length > 0 || working || body.entities.length === 0}
-            title="Builds the CREATE TABLE statements from the saved proposal. Nothing is executed."
-            onClick={() => void generatePreview()}
-          >
-            {dirty ? "Save and generate DDL preview" : ddl ? "Regenerate DDL preview" : "Generate DDL preview"}
-          </Button>
-        )}
-      </header>
+          )}
+        </div>
+      </div>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex h-80 shrink-0 flex-col border-b border-line bg-canvas lg:h-auto lg:w-[36%] lg:border-b-0 xl:w-[42%] lg:border-r">
-          <Tabs
-            className="bg-surface px-3"
-            label="Source image and diagram"
-            value={leftTab}
-            onChange={(id) => setLeftTab(id as "image" | "diagram")}
-            tabs={[
-              { id: "image", label: "Image" },
-              { id: "diagram", label: "Diagram", badge: body.entities.length },
-            ]}
-          />
-          <TabPanel id={leftTab} className="relative min-h-0 flex-1">
+      <Stepper current={step} finished={proposal.review_state === "approved"} stopped={proposal.review_state === "rejected"} className="mb-6" />
+
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <section aria-label="Picture and diagram" className="qf-card flex h-[440px] min-w-0 flex-col overflow-hidden xl:sticky xl:top-2 xl:h-[calc(100vh-9rem)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4">
+            <Tabs
+              label="Picture or diagram"
+              value={leftTab}
+              onChange={(id) => setLeftTab(id as "image" | "diagram")}
+              tabs={[
+                { id: "image", label: "Your picture" },
+                { id: "diagram", label: "Diagram", badge: body.entities.length },
+              ]}
+            />
+            {leftTab === "diagram" && diagram.tables.length > 0 && (
+              <Button size="sm" onClick={() => diagramApi.current?.relayout()}>
+                Tidy layout
+              </Button>
+            )}
+          </div>
+          <TabPanel id={leftTab} className="relative m-4 mt-3 min-h-0 flex-1 overflow-hidden rounded-xl bg-canvas ring-1 ring-line/70">
             {leftTab === "image" ? (
               <AssetImage assetId={proposal.asset_id} fileName={fileName} className="h-full p-3" />
             ) : diagram.tables.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
                 <Workflow className="h-6 w-6 text-subtle" aria-hidden="true" />
-                The diagram appears as soon as the proposal has a table.
+                The diagram appears as soon as there's a table.
               </div>
             ) : (
-              <SchemaDiagram tables={diagram.tables} links={diagram.links} apiRef={diagramApi} showMiniMap={false} ariaLabel="Diagram of the proposed tables">
-                <div className="absolute right-2 top-2 flex gap-1.5">
-                  <Button size="sm" onClick={() => diagramApi.current?.relayout()}>
-                    Auto layout
-                  </Button>
-                </div>
-                <p className="pointer-events-none absolute left-2 top-2 max-w-[55%] text-2xs text-subtle">{readOnly ? "" : "Follows your edits. "}Amber or dashed means low confidence.</p>
+              <SchemaDiagram tables={diagram.tables} links={diagram.links} apiRef={diagramApi} showMiniMap={false} ariaLabel="Diagram of the suggested tables">
+                <p className="pointer-events-none absolute left-3 top-3 max-w-[60%] rounded-full bg-surface/90 px-3 py-1 text-2xs text-muted shadow-soft">
+                  {readOnly ? "" : "Updates as you edit. "}Amber or dashed means we're not sure.
+                </p>
               </SchemaDiagram>
             )}
           </TabPanel>
-        </div>
+        </section>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-4xl space-y-5 px-4 py-4">
-            {execution && (
-              <div
-                role={execution.status === "failed" ? "alert" : "status"}
-                className={cn("flex items-start gap-2 rounded-lg border px-3 py-3 text-sm", execution.status === "succeeded" ? "border-success/30 bg-success-soft" : "border-danger/30 bg-danger-soft")}
-              >
-                {execution.status === "succeeded" ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />}
-                <div className="min-w-0 flex-1 text-fg">
-                  {execution.status === "succeeded" ? (
-                    <>
-                      <p className="font-medium">
-                        {pluralize(createdTables.length, "table")} created in the sandbox schema ({pluralize(execution.statements_executed, "statement")}
-                        {execution.duration_ms !== null ? `, ${formatDuration(execution.duration_ms)}` : ""}). The schema is now version {execution.schema_version ?? "?"}.
-                      </p>
-                      <ul className="mt-2 flex flex-wrap gap-2" aria-label="Created tables">
-                        {createdTables.map((qualified) => {
-                          const { schema, table } = splitQualifiedName(qualified);
-                          return (
-                            <li key={qualified}>
-                              <Link
-                                to={dataBrowserPath({ schema, name: table })}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-success/30 bg-surface px-2 py-1 font-mono text-xs font-medium text-fg hover:border-accent hover:text-accent"
-                              >
-                                <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                {qualified}
-                                <span className="sr-only">: open in the Data browser</span>
-                              </Link>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                        <Link to="/erd" className="qf-link inline-flex items-center gap-1">
-                          See them in the Schema ERD <ArrowRight className="h-3 w-3" aria-hidden="true" />
+        <div className="min-w-0 space-y-5">
+          {execution && (
+            <div
+              role={execution.status === "failed" ? "alert" : "status"}
+              className={cn("flex items-start gap-3 rounded-2xl px-5 py-4 text-sm ring-1", execution.status === "succeeded" ? "bg-success-soft ring-success/20" : "bg-danger-soft ring-danger/20")}
+            >
+              {execution.status === "succeeded" ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" /> : <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />}
+              <div className="min-w-0 flex-1 text-fg">
+                {execution.status === "succeeded" ? (
+                  <>
+                    <p className="font-semibold">
+                      Done! {pluralize(createdTables.length, "table")} created in the Imported tables area
+                      {execution.duration_ms !== null ? ` in ${formatDuration(execution.duration_ms)}` : ""}.
+                    </p>
+                    <ul className="mt-2.5 flex flex-wrap gap-2" aria-label="Created tables">
+                      {createdTables.map((qualified) => {
+                        const { schema, table } = splitQualifiedName(qualified);
+                        return (
+                          <li key={qualified}>
+                            <Link
+                              to={dataBrowserPath({ schema, name: table })}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 font-mono text-xs font-medium text-fg ring-1 ring-success/30 hover:text-accent hover:ring-brand/40"
+                            >
+                              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              {qualified}
+                              <span className="sr-only">: open in Tables</span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                      <Link to="/erd" className="qf-link inline-flex items-center gap-1">
+                        See them in the Schema diagram <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                      </Link>
+                      {execution.run_id && (
+                        <Link to={`/history/${execution.run_id}`} className="qf-link inline-flex items-center gap-1">
+                          See this in History <ArrowRight className="h-3 w-3" aria-hidden="true" />
                         </Link>
-                        {execution.run_id && (
-                          <Link to={`/history/${execution.run_id}`} className="qf-link inline-flex items-center gap-1">
-                            Open the DDL run in History <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                          </Link>
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="font-medium">The last attempt to create the tables failed.</p>
-                      {execution.error && <p className="mt-0.5 break-words">{execution.error.message}</p>}
-                      <p className="mt-1 text-xs text-muted">
-                        {execution.rolled_back === true ? "Everything was rolled back; no tables were created. Fix the proposal and try again." : "Rollback was not confirmed. Check the sandbox schema before retrying."}
-                      </p>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {proposal.review_state === "rejected" && (
-              <div role="status" className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-soft px-3 py-3 text-sm text-fg">
-                <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
-                <div className="min-w-0">
-                  <p className="font-medium">
-                    Rejected{proposal.decided_by ? ` by ${proposal.decided_by.display_name}` : ""}
-                    {proposal.decided_at ? ` on ${formatDateTime(proposal.decided_at)}` : ""}. Nothing was created.
-                  </p>
-                  {proposal.decision_reason && <p className="mt-0.5 whitespace-pre-wrap break-words">{proposal.decision_reason}</p>}
-                </div>
-              </div>
-            )}
-            {proposal.review_state === "approved" && proposal.decided_by && (
-              <p className="text-xs text-muted">
-                Approved by {proposal.decided_by.display_name} on {formatDateTime(proposal.decided_at)}
-                {proposal.decision_reason ? `: ${proposal.decision_reason}` : "."}
-              </p>
-            )}
-
-            {draft && !can.edit && (
-              <p className="rounded-md border border-line bg-sunken/60 px-3 py-2 text-sm text-muted">Your role is viewer: you can inspect this proposal and its DDL preview, but not edit, reject or approve it.</p>
-            )}
-
-            {body.warnings.length > 0 && (
-              <section aria-labelledby="qf-proposal-warnings" className="rounded-lg border border-warning/40 bg-warning-soft/60 px-3 py-2.5">
-                <h2 id="qf-proposal-warnings" className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-                  Analysis warnings ({body.warnings.length})
-                </h2>
-                <WarningList warnings={body.warnings} />
-              </section>
-            )}
-
-            {taskText !== "" && (
-              <section aria-labelledby="qf-proposal-task" className="rounded-lg border border-line bg-surface p-3 shadow-card">
-                <h2 id="qf-proposal-task" className="text-sm font-semibold">
-                  Task text read from the image
-                </h2>
-                <p className="mt-0.5 text-xs text-muted">Extracted as plain content. Sending it to Ask QueryFlow drafts SQL against the connected schema, with the usual validation.</p>
-                <blockquote className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border-l-2 border-accent bg-sunken/60 px-3 py-2 text-sm text-fg">{taskText}</blockquote>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Button variant="primary" size="sm" icon={<MessageSquareText />} onClick={() => openInAsk(navigate, { prompt: taskText.slice(0, ASK_PROMPT_MAX) })}>
-                    Send to Ask QueryFlow
-                  </Button>
-                  {taskText.length > ASK_PROMPT_MAX && <span className="text-xs text-warning">Only the first {ASK_PROMPT_MAX} characters fit in one prompt.</span>}
-                  <span className="text-xs text-subtle">The prompt is pre-filled; you review it before sending.</span>
-                </div>
-              </section>
-            )}
-
-            {body.sample_rows && <SampleRows sample={body.sample_rows} />}
-
-            {issues.messages.length > 0 && !readOnly && (
-              <ul role="alert" className="space-y-0.5 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-fg">
-                {issues.messages.map((message) => (
-                  <li key={message}>{message}</li>
-                ))}
-              </ul>
-            )}
-            <ErrorBanner error={save.error} title="Could not save your edits" />
-
-            <ProposalEditor body={body} threshold={threshold} readOnly={readOnly} issues={issues} onChange={setBody} />
-
-            <section id="qf-proposal-ddl" aria-labelledby="qf-proposal-ddl-title" className="scroll-mt-4 rounded-lg border border-line bg-surface shadow-card">
-              <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
-                <FileCode2 className="h-4 w-4 text-accent" aria-hidden="true" />
-                <h2 id="qf-proposal-ddl-title" className="mr-auto text-sm font-semibold">
-                  DDL preview
-                </h2>
-                {ddl &&
-                  (draft ? (
-                    <>
-                      <RiskBadge risk={ddl.risk} />
-                      <Badge tone={ddl.executable ? "success" : "danger"}>{ddl.executable ? "Executable after approval" : "Not executable"}</Badge>
-                    </>
-                  ) : proposal.review_state === "approved" ? (
-                    <Badge tone="success">Executed</Badge>
-                  ) : (
-                    <Badge>Rejected - not executed</Badge>
-                  ))}
-              </header>
-              <div className="space-y-3 px-3 py-3">
-                <ErrorBanner error={preview.error} title="Could not generate the DDL preview" onRetry={draft ? () => void generatePreview() : undefined} />
-                {!ddl ? (
-                  <p className="text-sm text-muted">
-                    {draft
-                      ? body.entities.length === 0
-                        ? "There are no tables to create. Add a table first."
-                        : "No preview yet. Generate one to see the exact statements that approval would run. Previewing executes nothing."
-                      : "No DDL preview is stored for this proposal."}
-                  </p>
+                      )}
+                    </p>
+                  </>
                 ) : (
                   <>
-                    {dirty && (
-                      <p role="status" className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-fg">
-                        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                        This preview was built from the last saved version and does not include your unsaved edits. Regenerate it before approving.
-                      </p>
-                    )}
-                    <p className="text-sm text-fg">{ddl.summary}</p>
-                    {draft && (
-                      <div className="text-xs text-muted">
-                        <p>
-                          Risk assessed by the server: <span className="font-medium text-fg">{ddl.risk}</span>.
-                        </p>
-                        <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
-                          {ddl.risk_reasons.map((reason) => (
-                            <li key={reason}>{reason}</li>
-                          ))}
-                          <li>
-                            Whatever the level, DDL changes the database structure, so it always needs an admin or owner and a typed confirmation ({pluralize(ddl.statements.length, "statement")}).
-                          </li>
-                        </ul>
-                      </div>
-                    )}
-                    <CodeBlock code={ddl.ddl_sql} language="sql" maxHeight={340} wrap={false} />
-                    {ddl.conflicts.length > 0 && (
-                      <div role="alert" className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-fg">
-                        <p className="font-medium">Conflicts with existing objects</p>
-                        <ul className="mt-1 space-y-0.5">
-                          {ddl.conflicts.map((conflict) => (
-                            <li key={conflict.table}>
-                              <span className="font-mono text-xs font-semibold">{conflict.table}</span>: {conflict.reason}
-                            </li>
-                          ))}
-                        </ul>
-                        {!readOnly && <p className="mt-1 text-xs text-muted">Rename the table above, then regenerate the preview.</p>}
-                      </div>
-                    )}
-                    <WarningList warnings={ddl.warnings} />
-                    <PolicyChecks policy={ddl.validation} compact={ddl.validation.status === "passed"} />
-                    <p className="text-2xs text-subtle">
-                      Generated {formatDateTime(ddl.generated_at)}.{" "}
-                      {draft
-                        ? execution?.status === "failed"
-                          ? "The last execution attempt failed; see the result above."
-                          : "Nothing has been executed."
-                        : proposal.review_state === "approved"
-                          ? `These statements were executed${proposal.decided_at ? ` on ${formatDateTime(proposal.decided_at)}` : ""}.`
-                          : "The proposal was rejected; these statements were never executed."}
+                    <p className="font-semibold">The last try to create the tables didn't work.</p>
+                    {execution.error && <p className="mt-0.5 break-words">{execution.error.message}</p>}
+                    <p className="mt-1 text-xs text-muted">
+                      {execution.rolled_back === true ? "Everything was undone, so no tables were created. Fix the tables below and try again." : "We couldn't confirm everything was undone. Check the Imported tables area before trying again."}
                     </p>
                   </>
                 )}
               </div>
+            </div>
+          )}
 
-              {draft && can.edit && (
-                <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2.5">
-                  {can.approve ? (
-                    <Button
-                      variant="primary"
-                      disabled={!ddl || !ddl.executable || dirty || working}
-                      onClick={() => {
-                        approve.reset();
-                        reject.reset();
-                        setApproveOpen(true);
-                      }}
-                    >
-                      Approve and create tables…
+          {proposal.review_state === "rejected" && (
+            <div role="status" className="flex items-start gap-3 rounded-2xl bg-danger-soft px-5 py-4 text-sm text-fg ring-1 ring-danger/20">
+              <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-semibold">
+                  Rejected{proposal.decided_by ? ` by ${proposal.decided_by.display_name}` : ""}
+                  {proposal.decided_at ? ` on ${formatDateTime(proposal.decided_at)}` : ""}. Nothing was created.
+                </p>
+                {proposal.decision_reason && <p className="mt-0.5 whitespace-pre-wrap break-words">{proposal.decision_reason}</p>}
+              </div>
+            </div>
+          )}
+          {proposal.review_state === "approved" && proposal.decided_by && (
+            <p className="text-xs text-muted">
+              Approved by {proposal.decided_by.display_name} on {formatDateTime(proposal.decided_at)}
+              {proposal.decision_reason ? `: ${proposal.decision_reason}` : "."}
+            </p>
+          )}
+
+          {draft && !can.edit && (
+            <p className="rounded-2xl bg-surface px-5 py-3 text-sm text-muted ring-1 ring-line/70">Read-only: you can look at these tables and their SQL, but not change, reject or approve them.</p>
+          )}
+
+          <SectionCard tone="muted" title="What we found" subtitle={draft && !readOnly ? "Check it against your picture and fix anything that's off." : undefined}>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <StatCard icon={<Table2 />} label="Tables" value={body.entities.length} hint={`${body.entities.reduce((sum, entity) => sum + entity.attributes.length, 0)} columns in total`} />
+              <StatCard icon={<Link2 />} label="Links" value={body.relationships.length} hint="Connections between tables" />
+              <StatCard
+                variant={lowCount > 0 ? "feature" : "default"}
+                icon={<AlertTriangle />}
+                label="To check"
+                value={lowCount}
+                hint={lowCount > 0 ? "Things we're not sure about" : "Nothing flagged"}
+              />
+            </div>
+          </SectionCard>
+
+          {body.warnings.length > 0 && (
+            <SectionCard title={`Things to check (${body.warnings.length})`} icon={<AlertTriangle />}>
+              <WarningList warnings={body.warnings} />
+            </SectionCard>
+          )}
+
+          {taskText !== "" && (
+            <SectionCard title="Text we read from the picture" subtitle="You can send it to Ask QueryFlow as a question about your connected database." icon={<MessageSquareText />}>
+              <blockquote className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border-l-4 border-brand bg-sunken/60 px-4 py-3 text-sm text-fg">{taskText}</blockquote>
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                {taskText.length > ASK_QUESTION_MAX && <span className="mr-auto text-xs text-warning">Only the first {ASK_QUESTION_MAX} characters fit in one question.</span>}
+                <span className="text-xs text-muted">The question is filled in for you to review before sending.</span>
+                <Button variant="primary" size="sm" icon={<MessageSquareText />} onClick={() => openInAsk(navigate, { prompt: taskText.slice(0, ASK_QUESTION_MAX) })}>
+                  Ask QueryFlow
+                </Button>
+              </div>
+            </SectionCard>
+          )}
+
+          {body.sample_rows && <SampleRows sample={body.sample_rows} />}
+
+          {issues.messages.length > 0 && !readOnly && (
+            <ul role="alert" className="space-y-0.5 rounded-2xl bg-danger-soft px-5 py-3 text-sm text-fg ring-1 ring-danger/20">
+              {issues.messages.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          )}
+          <ErrorBanner error={save.error} title="Couldn't save your changes" />
+
+          <ProposalEditor body={body} threshold={threshold} readOnly={readOnly} issues={issues} onChange={setBody} />
+
+          <section id="qf-proposal-ddl" aria-labelledby="qf-proposal-ddl-title" className="qf-card scroll-mt-4">
+            <header className="flex flex-wrap items-start gap-3 px-5 pt-5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent" aria-hidden="true">
+                <FileCode2 className="h-4 w-4" />
+              </span>
+              <div className="mr-auto min-w-0">
+                <h2 id="qf-proposal-ddl-title" className="text-base font-semibold leading-6">
+                  Preview SQL
+                </h2>
+                <p className="mt-0.5 text-xs text-muted">The exact statements approval would run. Previewing runs nothing.</p>
+              </div>
+              {ddl &&
+                (draft ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ddl.risk !== "low" && <RiskBadge risk={ddl.risk} />}
+                    <Badge tone={ddl.executable ? "success" : "danger"} dot>
+                      {ddl.executable ? "Ready to approve" : "Can't run yet"}
+                    </Badge>
+                  </div>
+                ) : proposal.review_state === "approved" ? (
+                  <Badge tone="success" dot>
+                    Created
+                  </Badge>
+                ) : (
+                  <Badge dot>Not created</Badge>
+                ))}
+            </header>
+            <div className="space-y-4 px-5 pb-5 pt-4">
+              <ErrorBanner error={preview.error} title="Couldn't build the SQL preview" onRetry={draft ? () => void generatePreview() : undefined} />
+              {!ddl ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl bg-sunken/60 px-4 py-4 text-sm text-muted">
+                  <p className="min-w-0 flex-1">
+                    {draft
+                      ? body.entities.length === 0
+                        ? "There are no tables to create yet. Add a table first."
+                        : "No preview yet. When the tables above look right, preview the SQL to see exactly what would be created."
+                      : "No SQL preview was saved for this one."}
+                  </p>
+                  {draft && body.entities.length > 0 && (
+                    <Button variant="primary" size="sm" icon={<FileCode2 />} loading={preview.isPending} disabled={issues.messages.length > 0 || working} onClick={() => void generatePreview()}>
+                      Preview SQL
                     </Button>
-                  ) : (
-                    <p className="text-sm text-muted">Creating tables needs an admin or owner. They will find this proposal under Approvals.</p>
                   )}
+                </div>
+              ) : (
+                <>
+                  {dirty && (
+                    <p role="status" className="flex items-start gap-2 rounded-xl bg-warning-soft px-4 py-3 text-sm text-fg">
+                      <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                      This preview doesn't include your unsaved changes. Preview the SQL again before approving.
+                    </p>
+                  )}
+                  {draft && (
+                    <p className="rounded-xl bg-accent-soft/70 px-4 py-3 text-sm text-fg ring-1 ring-accent/15">
+                      Approving creates {tableWord} ({ddl.tables.join(", ")}) in the <span className="font-semibold">Imported tables</span> area of {databaseName}. Nothing changes until it's
+                      approved.
+                    </p>
+                  )}
+                  <p className="text-sm text-fg">{ddl.summary}</p>
+                  {draft && ddl.risk_reasons.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted">
+                      {ddl.risk_reasons.map((reason) => (
+                        <li key={reason}>{reason}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <CodeBlock code={ddl.ddl_sql} language="sql" maxHeight={340} wrap={false} />
+                  {ddl.conflicts.length > 0 && (
+                    <div role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-fg">
+                      <p className="font-medium">Some names are already taken</p>
+                      <ul className="mt-1 space-y-0.5">
+                        {ddl.conflicts.map((conflict) => (
+                          <li key={conflict.table}>
+                            <span className="font-mono text-xs font-semibold">{conflict.table}</span>: {conflict.reason}
+                          </li>
+                        ))}
+                      </ul>
+                      {!readOnly && <p className="mt-1 text-xs text-muted">Rename the table above, then preview the SQL again.</p>}
+                    </div>
+                  )}
+                  <WarningList warnings={ddl.warnings} />
+                  <PolicyChecks policy={ddl.validation} compact={ddl.validation.status === "passed"} />
+                  <p className="text-2xs text-muted">
+                    Prepared {formatDateTime(ddl.generated_at)}.{" "}
+                    {draft
+                      ? execution?.status === "failed"
+                        ? "The last try didn't work; see above."
+                        : "Nothing has run yet."
+                      : proposal.review_state === "approved"
+                        ? `This SQL ran${proposal.decided_at ? ` on ${formatDateTime(proposal.decided_at)}` : ""}.`
+                        : "This was rejected, so this SQL never ran."}
+                  </p>
+                </>
+              )}
+            </div>
+
+            {draft && can.edit && (
+              <footer className="flex flex-wrap items-center gap-2 border-t border-line/70 px-5 py-4">
+                <Button
+                  disabled={working}
+                  onClick={() => {
+                    reject.reset();
+                    setRejectOpen(true);
+                  }}
+                >
+                  Reject…
+                </Button>
+                <span className="min-w-0 flex-1 text-xs text-muted">
+                  {!can.approve
+                    ? "Creating tables needs an admin or owner. They'll find this under Approvals."
+                    : !ddl
+                      ? "Preview the SQL first."
+                      : dirty
+                        ? "Save your changes and preview the SQL again first."
+                        : !ddl.executable
+                          ? "This SQL can't run yet: fix the problems shown above."
+                          : `You'll type "${ddl.confirmation_phrase}" to confirm.`}
+                </span>
+                {can.approve && (
                   <Button
-                    variant="secondary"
-                    disabled={working}
+                    variant="primary"
+                    icon={<CheckCircle2 />}
+                    disabled={!ddl || !ddl.executable || dirty || working}
                     onClick={() => {
+                      approve.reset();
                       reject.reset();
-                      setRejectOpen(true);
+                      setApproveOpen(true);
                     }}
                   >
-                    Reject…
+                    Approve and create tables…
                   </Button>
-                  {can.approve && (
-                    <span className="text-xs text-muted">
-                      {!ddl ? "Generate the DDL preview first." : dirty ? "Save your edits and regenerate the preview first." : !ddl.executable ? "This DDL cannot run: resolve the conflicts or validation failures above." : `You will type "${ddl.confirmation_phrase}" to confirm.`}
-                    </span>
-                  )}
-                </footer>
-              )}
-            </section>
+                )}
+              </footer>
+            )}
+          </section>
 
-            <p className="pb-2 text-2xs text-subtle">
-              Analyzed by {proposal.model.provider} / {proposal.model.model}
-              {proposal.model.latency_ms != null ? ` in ${formatDuration(proposal.model.latency_ms)}` : ""} · prompt {proposal.model.prompt_version}
-              {proposal.created_by ? ` · uploaded by ${proposal.created_by.display_name}` : ""} on {formatDateTime(proposal.created_at)}
-            </p>
-          </div>
+          <p className="pb-2 text-2xs text-muted">
+            {proposal.created_by ? `Uploaded by ${proposal.created_by.display_name}` : "Uploaded"} on {formatDateTime(proposal.created_at)}.
+          </p>
         </div>
       </div>
 
@@ -576,11 +605,15 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
         <ApprovalModal
           open={approveOpen}
           onClose={() => setApproveOpen(false)}
-          title="Approve DDL"
+          title="Approve and create tables"
           sql={ddl.ddl_sql}
           targetObjects={ddl.tables}
           risk={ddl.risk}
-          riskReasons={[ddl.summary, ...ddl.risk_reasons, "DDL always requires typed confirmation, whatever the risk level."]}
+          riskReasons={[
+            `This creates ${tableWord} in the Imported tables area of ${databaseName}. Nothing else in the database changes.`,
+            ...ddl.risk_reasons,
+            "Changing the database structure always needs a typed confirmation.",
+          ]}
           confirmationPhrase={ddl.confirmation_phrase}
           confirmLabel="Approve and create tables"
           confirmTone="danger"
@@ -591,6 +624,6 @@ export function ProposalWorkspace({ proposal, fileName, onBack }: { proposal: Pr
         />
       )}
       <RejectModal open={rejectOpen} busy={reject.isPending} error={reject.error} onClose={() => setRejectOpen(false)} onReject={(reason) => reject.mutate(reason)} />
-    </div>
+    </Page>
   );
 }

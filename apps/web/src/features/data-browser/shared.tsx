@@ -26,36 +26,51 @@ export function ConnectionGate({ children }: { children(connectionId: string): R
   const { connectionId, connectionsLoading, connectionsError, can } = useWorkspace();
   const navigate = useNavigate();
   if (connectionId) return <>{children(connectionId)}</>;
-  if (connectionsLoading) return <LoadingBlock label="Loading connections…" className="h-full" />;
-  if (connectionsError) return <ErrorState error={connectionsError} title="Could not load connections" className="h-full" />;
+  if (connectionsLoading) return <LoadingBlock label="Loading your databases…" className="h-full" />;
+  if (connectionsError) return <ErrorState error={connectionsError} title="Couldn't load this workspace's databases" className="h-full" />;
   return (
-    <EmptyState
-      className="h-full"
-      icon={<Cable />}
-      title="No database connection"
-      description={
-        can.admin
-          ? "This workspace has no connection yet. Add the preconfigured demo database to start."
-          : "This workspace has no connection yet. Ask a workspace admin to add one."
-      }
-      action={
-        <Button variant="primary" onClick={() => navigate("/connections")}>
-          Open connections
-        </Button>
-      }
-    />
+    <div className="flex h-full items-center justify-center p-6">
+      <div className="qf-card w-full max-w-lg">
+        <EmptyState
+          icon={<Cable />}
+          title="No database in this workspace yet"
+          description={
+            can.admin
+              ? "Add a database connection first. The demo database is ready to add with one click."
+              : "Ask a workspace admin to add a database connection. Then you can come back here."
+          }
+          action={
+            <Button variant="primary" onClick={() => navigate("/connections")}>
+              Open Databases
+            </Button>
+          }
+        />
+      </div>
+    </div>
   );
+}
+
+const ROLE_WORDS: Record<string, string> = { viewer: "Viewer", editor: "Editor", admin: "Admin", owner: "Owner" };
+
+/** Plain name of a workspace role ("viewer" -> "Viewer"). */
+export function roleName(role: string): string {
+  return ROLE_WORDS[role] ?? role;
 }
 
 /** Inline explanation of why a control is unavailable for the caller's role. */
 export function PermissionNote({ role, needs, action, className }: { role: WorkspaceRole; needs: string; action: string; className?: string }) {
+  const readOnly = role === "viewer";
   return (
-    <div role="note" className={cn("flex items-start gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-xs text-muted", className)}>
-      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <p>
-        Your role in this workspace is <span className="font-medium text-fg">{role}</span>. {action} needs the {needs} role. The server enforces this on every
-        request.
-      </p>
+    <div role="note" className={cn("flex items-start gap-3 rounded-2xl bg-surface px-4 py-3 text-sm shadow-soft ring-1 ring-line/70", className)}>
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sunken text-muted ring-1 ring-line" aria-hidden="true">
+        <Lock className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <p className="font-medium text-fg">{readOnly ? "Read-only: you can look, but not change data" : `You're signed in as ${roleName(role)}`}</p>
+        <p className="mt-0.5 text-xs text-muted">
+          {action} needs the {roleName(needs)} role or higher. Ask a workspace admin if you need it.
+        </p>
+      </div>
     </div>
   );
 }

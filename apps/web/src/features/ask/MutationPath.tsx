@@ -1,4 +1,4 @@
-// Approval path for a data-changing draft: preview -> request approval. Never a direct run.
+// Approval path for a suggested change: preview -> request approval. Never a direct run.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -58,26 +58,26 @@ export function MutationPath({ sql, draftId, connectionId, disabled = false }: M
   const data = preview.data;
 
   return (
-    <section aria-label="Change approval" className="rounded-md border border-warning/40 bg-warning-soft/40">
-      <header className="flex flex-wrap items-center gap-2 border-b border-warning/30 px-3 py-2">
+    <section aria-label="Change approval" className="overflow-hidden rounded-2xl bg-warning-soft/50 ring-1 ring-warning/25">
+      <header className="flex flex-wrap items-center gap-2 px-4 pb-1 pt-3.5">
         <Hourglass className="h-4 w-4 text-warning" aria-hidden="true" />
-        <h3 className="mr-auto text-sm font-semibold">This statement changes data and needs approval</h3>
-        <Badge tone="warning">No direct run</Badge>
+        <h3 className="mr-auto text-sm font-semibold">This changes data, so it needs approval</h3>
+        <Badge tone="warning" dot>Won't run on its own</Badge>
       </header>
-      <div className="space-y-3 px-3 py-3">
+      <div className="space-y-3 px-4 pb-4 pt-2">
         <p className="text-xs text-muted">
-          QueryFlow never runs a change from this page. Preview the affected rows, then send the change to an admin or owner. It only executes after they approve it.
+          Nothing changes from this page. First preview which rows would change, then send it to an admin or owner. It only runs after they approve it.
         </p>
 
         {!can.edit ? (
-          <p className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-muted">Your role is viewer. Viewers can read data but cannot request changes. Ask an editor or admin of this workspace.</p>
+          <p className="rounded-xl bg-surface px-4 py-3 text-sm text-muted ring-1 ring-line">Read-only: you can look at data but not change it. Ask an editor or admin of this workspace to request this change.</p>
         ) : approval ? (
-          <div role="status" className="flex items-start gap-2 rounded-md border border-success/30 bg-success-soft px-3 py-2.5 text-sm">
+          <div role="status" className="flex items-start gap-2 rounded-xl bg-success-soft px-4 py-3 text-sm ring-1 ring-success/20">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
             <div className="min-w-0">
               <p className="font-medium text-fg">Approval requested. Nothing has been changed yet.</p>
               <p className="mt-0.5 text-xs text-muted">
-                {can.approve ? "You can review and approve it in the approvals inbox." : "An admin or owner of this workspace has to approve it before it runs."}
+                {can.approve ? "You can review and approve it under Approvals." : "An admin or owner of this workspace has to approve it before it runs."}
               </p>
               <Link to={`/approvals/${approval.id}`} className="qf-link mt-1.5 inline-flex items-center gap-1 text-xs">
                 Open the approval <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -89,21 +89,21 @@ export function MutationPath({ sql, draftId, connectionId, disabled = false }: M
             {!data && (
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="primary" icon={<Eye />} loading={preview.isPending} disabled={disabled} onClick={() => preview.mutate()}>
-                  Preview change
+                  Preview the change
                 </Button>
-                <span className="text-xs text-muted">Counts the rows that would be affected using the read-only role. Writes nothing.</span>
+                <span className="text-xs text-muted">Shows which rows would change. Nothing is written.</span>
               </div>
             )}
-            <ErrorBanner error={preview.error} title="The change could not be previewed" onRetry={() => preview.mutate()} />
+            <ErrorBanner error={preview.error} title="Couldn't preview the change" onRetry={() => preview.mutate()} />
 
             {data && (
-              <div className="space-y-3 rounded-md border border-line bg-surface p-3">
+              <div className="space-y-3 rounded-xl bg-surface p-4 ring-1 ring-line/70">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge>{data.statement_type.toUpperCase()}</Badge>
                   <span className="font-mono text-xs font-semibold">{data.target_table}</span>
                   <RiskBadge risk={data.risk} />
                   <Badge tone={data.affected_rows_estimate === null ? "warning" : "info"}>
-                    {data.affected_rows_estimate === null ? "Affected rows unavailable" : `${formatNumber(data.affected_rows_estimate)} ${data.affected_rows_estimate === 1 ? "row" : "rows"} affected`}
+                    {data.affected_rows_estimate === null ? "Row count not available" : `${formatNumber(data.affected_rows_estimate)} ${data.affected_rows_estimate === 1 ? "row" : "rows"} would change`}
                   </Badge>
                 </div>
                 {data.risk_reasons.length > 0 && (
@@ -133,7 +133,10 @@ export function MutationPath({ sql, draftId, connectionId, disabled = false }: M
                     <ResultGrid columns={data.before_rows.columns} rows={data.before_rows.rows} showChart={false} maxHeight={200} emptyMessage="No rows currently match." />
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+                  <Button variant="ghost" loading={preview.isPending} onClick={() => preview.mutate()}>
+                    Refresh preview
+                  </Button>
                   <Button
                     variant="primary"
                     icon={<Send />}
@@ -143,9 +146,6 @@ export function MutationPath({ sql, draftId, connectionId, disabled = false }: M
                     }}
                   >
                     Request approval
-                  </Button>
-                  <Button variant="ghost" loading={preview.isPending} onClick={() => preview.mutate()}>
-                    Refresh preview
                   </Button>
                 </div>
               </div>
@@ -165,7 +165,7 @@ export function MutationPath({ sql, draftId, connectionId, disabled = false }: M
           risk={data.risk}
           riskReasons={data.risk_reasons}
           requireReason
-          reasonLabel="Purpose of this change"
+          reasonLabel="Why is this change needed?"
           confirmLabel="Send for approval"
           confirmTone="primary"
           busy={request.isPending}

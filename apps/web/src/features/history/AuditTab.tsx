@@ -1,33 +1,21 @@
 import { Fragment, useEffect, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, RefreshCw, ScrollText, Search } from "lucide-react";
-import { Button, Card, cn, CodeBlock, EmptyState, ErrorState, Input, Pagination, Select, SkeletonRows, StatusBadge, Table, TBody, TD, TH, THead } from "@/components";
+import { ChevronDown, ChevronRight, Info, RefreshCw, ScrollText, Search, X } from "lucide-react";
+import { Avatar, Button, cn, EmptyState, ErrorState, IconButton, Input, Pagination, SectionCard, SkeletonRows, StatusPill, Table, TBody, TD, TH, THead, Tooltip } from "@/components";
 import { listAuditEvents } from "@/lib/api/endpoints";
 import type { AuditOutcome } from "@/lib/api/types";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { useDebouncedValue } from "@/lib/hooks";
 import { useWorkspace } from "@/lib/workspace";
+import { FilterPill } from "./FilterPill";
+import { EVENT_GROUPS, eventDetails, eventName, eventSummary } from "./labels";
 
-// Event-type prefixes (API.md: `event_type` accepts an exact type or a prefix ending in ".").
-const EVENT_GROUPS: { value: string; label: string }[] = [
-  { value: "sql.", label: "SQL runs and denials" },
-  { value: "ai.", label: "AI drafts and explanations" },
-  { value: "mutation.", label: "Mutations" },
-  { value: "approval.", label: "Approvals" },
-  { value: "ddl.", label: "DDL" },
-  { value: "proposal.", label: "Schema proposals" },
-  { value: "image.", label: "Image analysis" },
-  { value: "import.", label: "Imports" },
-  { value: "table.", label: "Table browse / export" },
-  { value: "saved_query.", label: "Saved queries" },
-  { value: "schema.", label: "Schema refresh" },
-  { value: "connection.", label: "Connections" },
-  { value: "member.", label: "Membership" },
-  { value: "workspace.", label: "Workspaces" },
-  { value: "access.", label: "Access denied" },
-  { value: "auth.", label: "Sign-in and registration" },
+const OUTCOME_OPTIONS: { value: AuditOutcome; label: string }[] = [
+  { value: "success", label: "Done" },
+  { value: "denied", label: "Blocked" },
+  { value: "error", label: "Error" },
 ];
-const OUTCOMES: AuditOutcome[] = ["success", "denied", "error"];
+const OUTCOME_LABEL: Record<AuditOutcome, string> = { success: "Done", denied: "Blocked", error: "Error" };
 const PAGE_SIZE = 25;
 
 export function AuditTab() {
@@ -57,131 +45,125 @@ export function AuditTab() {
 
   const hasFilters = !!(debouncedSearch || eventType || outcome);
 
+  function clearFilters() {
+    setSearch("");
+    setEventType("");
+    setOutcome("");
+  }
+
   return (
-    <Card bodyClassName="p-0">
-      <div className="flex flex-wrap items-end gap-2 border-b border-line px-3 py-3">
-        <div className="relative min-w-[14rem] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
-          <Input type="search" aria-label="Search audit events" placeholder="Search summaries and metadata" className="pl-8" value={search} onChange={(e) => setSearch(e.target.value)} />
+    <SectionCard
+      title="Activity log"
+      subtitle={can.admin ? "Everything that happened in this workspace, by everyone. Entries can't be edited or deleted." : "Everything you did in this workspace. Admins and owners see everyone's activity."}
+      bodyClassName="!px-0 !pb-1 !pt-4"
+      actions={
+        <Tooltip content="Refresh">
+          <IconButton label="Refresh the activity log" variant="circle" size="sm" onClick={() => void events.refetch()} disabled={events.isFetching}>
+            <RefreshCw className={cn(events.isFetching && "animate-spin")} />
+          </IconButton>
+        </Tooltip>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
+        <div className="relative min-w-[13rem] flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
+          <Input type="search" aria-label="Search the activity log" placeholder="Search what happened" className="rounded-full pl-10" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <Select aria-label="Filter by event group" wrapperClassName="w-56" value={eventType} onChange={(e) => setEventType(e.target.value)}>
-          <option value="">All event types</option>
-          {EVENT_GROUPS.map((group) => (
-            <option key={group.value} value={group.value}>
-              {group.label}
-            </option>
-          ))}
-        </Select>
-        <Select aria-label="Filter by outcome" wrapperClassName="w-36" value={outcome} onChange={(e) => setOutcome(e.target.value as AuditOutcome | "")}>
-          <option value="">Any outcome</option>
-          {OUTCOMES.map((o) => (
-            <option key={o} value={o}>
-              {o.charAt(0).toUpperCase() + o.slice(1)}
-            </option>
-          ))}
-        </Select>
-        <Button icon={<RefreshCw className={cn(events.isFetching && "animate-spin")} />} onClick={() => void events.refetch()} disabled={events.isFetching} aria-label="Refresh audit events">
-          Refresh
-        </Button>
+        <FilterPill name="Type" anyLabel="Everything" value={eventType} onChange={setEventType} options={EVENT_GROUPS} />
+        <FilterPill<AuditOutcome> name="Result" anyLabel="Any" value={outcome} onChange={setOutcome} options={OUTCOME_OPTIONS} />
+        {hasFilters && (
+          <Button size="sm" variant="ghost" icon={<X />} onClick={clearFilters}>
+            Clear
+          </Button>
+        )}
       </div>
-      <p className="border-b border-line bg-sunken/50 px-3 py-1.5 text-xs text-muted">
-        {can.admin ? "Showing events from everyone in this workspace." : "Showing your own events. Admins and owners see the whole workspace."} The audit trail is append-only and hash-chained.
-      </p>
 
       {events.isLoading ? (
-        <SkeletonRows rows={8} className="p-4" />
+        <SkeletonRows rows={8} className="px-5 pb-4" />
       ) : events.error ? (
-        <ErrorState error={events.error} title="Could not load audit events" onRetry={() => void events.refetch()} />
+        <ErrorState error={events.error} title="Couldn't load the activity log" onRetry={() => void events.refetch()} />
       ) : !events.data || events.data.items.length === 0 ? (
         <EmptyState
           icon={<ScrollText />}
-          title={hasFilters ? "No events match these filters" : "No audit events yet"}
-          description={hasFilters ? "Change or clear the filters to see more." : "Executions, denials, approvals, imports and sign-ins are recorded here."}
-          action={
-            hasFilters ? (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setSearch("");
-                  setEventType("");
-                  setOutcome("");
-                }}
-              >
-                Clear filters
-              </Button>
-            ) : undefined
-          }
+          title={hasFilters ? "Nothing matches these filters" : "Nothing here yet"}
+          description={hasFilters ? "Try a different word or clear the filters to see everything." : "Queries, blocked requests, approvals, imports and sign-ins are listed here as they happen."}
+          action={hasFilters ? <Button onClick={clearFilters}>Clear filters</Button> : undefined}
         />
       ) : (
         <>
-          <div className={cn(events.isPlaceholderData && "opacity-60")}>
-            <Table>
+          <div className={cn("border-t border-line/70", events.isPlaceholderData && "opacity-60")}>
+            <Table aria-label="Activity log">
               <THead>
                 <tr>
-                  <TH className="w-8">
-                    <span className="sr-only">Expand</span>
-                  </TH>
+                  <TH>What happened</TH>
+                  <TH>Who</TH>
+                  <TH>Result</TH>
                   <TH>When</TH>
-                  <TH>Event</TH>
-                  <TH>Outcome</TH>
-                  <TH>Actor</TH>
-                  <TH className="w-[40%]">Summary</TH>
+                  <TH className="w-12">
+                    <span className="sr-only">Details</span>
+                  </TH>
                 </tr>
               </THead>
               <TBody>
                 {events.data.items.map((event) => {
                   const open = expanded === event.id;
+                  const name = eventName(event.event_type);
+                  const who = event.actor?.display_name || event.actor?.email || "QueryFlow";
+                  const details = open ? eventDetails(event) : [];
                   return (
                     <Fragment key={event.id}>
-                      <tr className="hover:bg-sunken/70">
-                        <TD className="pr-0">
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            aria-label={`${open ? "Hide" : "Show"} details of ${event.event_type}`}
-                            onClick={() => setExpanded(open ? null : event.id)}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded text-subtle hover:bg-line/60 hover:text-fg"
-                          >
-                            {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
-                          </button>
+                      <tr className={cn("transition-colors hover:bg-sunken/70", open && "bg-sunken/50")}>
+                        <TD className="max-w-0 w-[50%]">
+                          <span className="block truncate text-sm font-medium text-fg">{name}</span>
+                          <span className="block truncate text-xs text-muted" title={eventSummary(event)}>
+                            {eventSummary(event)}
+                          </span>
+                        </TD>
+                        <TD className="whitespace-nowrap">
+                          <span className="flex items-center gap-2">
+                            <Avatar name={who} size="xs" />
+                            <span className="max-w-[9rem] truncate text-xs text-fg">{who}</span>
+                          </span>
+                        </TD>
+                        <TD>
+                          <StatusPill status={event.outcome}>{OUTCOME_LABEL[event.outcome] ?? event.outcome}</StatusPill>
                         </TD>
                         <TD className="whitespace-nowrap text-xs text-muted" title={formatDateTime(event.created_at)}>
                           {formatRelativeTime(event.created_at)}
                         </TD>
-                        <TD className="whitespace-nowrap font-mono text-xs">{event.event_type}</TD>
-                        <TD>
-                          <StatusBadge status={event.outcome} />
-                        </TD>
-                        <TD className="whitespace-nowrap text-xs text-muted">{event.actor?.display_name ?? event.actor?.email ?? "System"}</TD>
-                        <TD className="max-w-0">
-                          <span className="block truncate text-sm" title={event.summary}>
-                            {event.summary}
-                          </span>
+                        <TD className="text-right">
+                          <IconButton label={`${open ? "Hide" : "Show"} details of "${name}"`} aria-expanded={open} size="sm" onClick={() => setExpanded(open ? null : event.id)}>
+                            {open ? <ChevronDown /> : <ChevronRight />}
+                          </IconButton>
                         </TD>
                       </tr>
                       {open && (
-                        <tr className="bg-sunken/40">
-                          <td colSpan={6} className="px-4 py-3">
-                            <dl className="mb-2 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
-                              <div>
-                                <dt className="inline text-muted">Time: </dt>
-                                <dd className="inline">{formatDateTime(event.created_at)}</dd>
-                              </div>
-                              <div>
-                                <dt className="inline text-muted">Target: </dt>
-                                <dd className="inline font-mono">{event.target_type ? `${event.target_type}${event.target_id ? ` ${event.target_id}` : ""}` : "-"}</dd>
-                              </div>
-                              <div>
-                                <dt className="inline text-muted">Actor: </dt>
-                                <dd className="inline">{event.actor ? `${event.actor.display_name} (${event.actor.email})` : "System"}</dd>
-                              </div>
-                            </dl>
-                            <p className="mb-2 break-words text-sm">{event.summary}</p>
-                            {Object.keys(event.metadata ?? {}).length > 0 ? (
-                              <CodeBlock code={JSON.stringify(event.metadata, null, 2)} language="json" maxHeight={240} />
-                            ) : (
-                              <p className="text-xs text-muted">No additional metadata.</p>
-                            )}
+                        <tr className="bg-sunken/50">
+                          <td colSpan={5} className="px-5 pb-4 pt-1">
+                            <div className="rounded-xl bg-surface p-4 ring-1 ring-line/70">
+                              <p className="break-words text-sm text-fg">{eventSummary(event)}</p>
+                              <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                                <div>
+                                  <dt className="text-muted">Exact time</dt>
+                                  <dd className="text-fg">{formatDateTime(event.created_at)}</dd>
+                                </div>
+                                <div>
+                                  <dt className="text-muted">Who</dt>
+                                  <dd className="break-words text-fg">{event.actor ? `${event.actor.display_name} (${event.actor.email})` : "QueryFlow itself"}</dd>
+                                </div>
+                                {details.map((item) => (
+                                  <div key={item.label}>
+                                    <dt className="text-muted">{item.label}</dt>
+                                    <dd className="break-words text-fg">{item.value}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              {details.length === 0 && (
+                                <p className="mt-3 flex items-center gap-1.5 text-xs text-muted">
+                                  <Info className="h-3.5 w-3.5" aria-hidden="true" /> No extra details for this entry.
+                                </p>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -191,9 +173,9 @@ export function AuditTab() {
               </TBody>
             </Table>
           </div>
-          <Pagination className="border-t border-line" page={events.data.page} pageSize={events.data.page_size} total={events.data.total} onPageChange={setPage} noun="events" disabled={events.isFetching} />
+          <Pagination className="border-t border-line/70" page={events.data.page} pageSize={events.data.page_size} total={events.data.total} onPageChange={setPage} noun="entries" disabled={events.isFetching} />
         </>
       )}
-    </Card>
+    </SectionCard>
   );
 }

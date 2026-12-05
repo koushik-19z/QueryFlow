@@ -44,7 +44,7 @@ def test_top_cgpa_prompt_gives_grounded_runnable_select(demo_client, mock_provid
     assert draft["risk"] == "low" and draft["requires_approval"] is False and draft["candidate_sql"] is None
     assert draft["intent"]["intent"] == "select" and draft["intent"]["limit"] == 10
     assert draft["intent"]["clarification_required"] is False
-    assert draft["model"] == {**draft["model"], "provider": "mock", "prompt_version": "sql-draft/v1", "attempts": 1}
+    assert draft["model"] == {**draft["model"], "provider": "mock", "prompt_version": "sql-draft/v2", "attempts": 1}
     assert draft["explanation"] and draft["explanation_steps"]
 
     # The draft is only a candidate; running it goes through the normal execute route.
@@ -92,7 +92,7 @@ def test_draft_is_stored_listed_and_audited(demo_client, mock_provider):
                  if e["target_id"] == draft["draft_id"])
     meta = event["metadata"]
     assert meta["status"] == "ready" and meta["validation_status"] == "passed" and meta["provider"] == "mock"
-    assert meta["prompt_version"] == "sql-draft/v1" and meta["latency_ms"] >= 0 and meta["input_tokens"] > 0
+    assert meta["prompt_version"] == "sql-draft/v2" and meta["latency_ms"] >= 0 and meta["input_tokens"] > 0
     assert meta["tables"] == draft["tables_used"]
     assert "enrollments by course" not in json.dumps(event)       # the prompt text is not in the audit trail
 
@@ -199,7 +199,7 @@ def test_repair_attempt_can_fix_a_bad_first_candidate(demo_client, mock_provider
     assert len(mock_provider.calls) == 2 and draft["model"]["attempts"] == 2
     second = mock_provider.calls[1]["user"]
     assert "<previous_candidate>" in second and "UNKNOWN_COLUMN" in second and "nickname" in second
-    assert any("corrected automatically" in a for a in draft["assumptions"])
+    assert any("fixed automatically" in a for a in draft["assumptions"])
 
 
 def test_repair_call_failure_leaves_the_draft_rejected(demo_client, use_provider):
@@ -249,7 +249,7 @@ def test_dml_candidate_in_read_only_mode_is_rejected_without_repair(demo_client,
     draft = ok(demo_client, "set cgpa")
     assert draft["status"] == "rejected" and draft["sql"] is None
     assert [v["code"] for v in draft["validation"]["violations"]] == ["MUTATION_NOT_ALLOWED_IN_READ_ONLY"]
-    assert len(provider.calls) == 1 and "change requests" in draft["explanation"]
+    assert len(provider.calls) == 1 and "Allow changes" in draft["explanation"]
 
 
 def test_update_without_where_is_rejected_even_in_read_write(demo_client, use_provider):
@@ -370,7 +370,7 @@ def test_explain_select(demo_client, mock_provider):
     assert set(body) == {"summary", "steps", "tables_used", "filters", "joins", "output_description",
                          "changes_data", "warnings", "policy", "model"}
     assert body["tables_used"] == ["public.enrollments", "public.courses"] and body["changes_data"] is False
-    assert body["policy"]["status"] == "allowed" and body["model"]["prompt_version"] == "sql-explain/v1"
+    assert body["policy"]["status"] == "allowed" and body["model"]["prompt_version"] == "sql-explain/v2"
     assert body["summary"] and body["steps"] and body["joins"]
     assert "<sql>" in mock_provider.calls[-1]["user"] and "<language>en</language>" in mock_provider.calls[-1]["user"]
     assert audit_events(demo_client, event_type="ai.explain")[0]["metadata"]["statement_type"] == "select"

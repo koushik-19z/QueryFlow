@@ -1,7 +1,7 @@
 import { AlertTriangle, RotateCcw, XCircle } from "lucide-react";
-import { Badge, Checkbox, cn, IconButton, Input, Select } from "@/components";
+import { Checkbox, cn, IconButton, Input, Select } from "@/components";
 import type { ImportColumnType } from "@/lib/api/types";
-import { toIdentifier, type ColumnDraft, type MappingCheck } from "./model";
+import { toIdentifier, TYPE_WORDS, typeLabel, type ColumnDraft, type MappingCheck } from "./model";
 
 export interface MappingTableProps {
   columns: ColumnDraft[];
@@ -24,12 +24,12 @@ export function MappingTable({ columns, allowedTypes, check, disabled = false, o
   return (
     // "relative": the visually hidden header label is absolutely positioned and must be clipped by this scroller.
     <div className="relative overflow-x-auto">
-      <table className="w-full min-w-[820px] border-collapse text-left text-sm" aria-label="Column mapping">
-        <thead className="bg-sunken text-xs text-muted">
+      <table className="w-full min-w-[760px] border-collapse text-left text-sm" aria-label="Columns to import">
+        <thead className="border-b border-line text-2xs uppercase tracking-wide text-subtle">
           <tr>
-            <th scope="col" className="w-10 px-3 py-2">
+            <th scope="col" className="w-12 py-3 pl-5 pr-2">
               <Checkbox
-                aria-label={allIncluded ? "Exclude all columns" : "Include all columns"}
+                aria-label={allIncluded ? "Leave out every column" : "Include every column"}
                 checked={allIncluded}
                 ref={(el) => {
                   if (el) el.indeterminate = !allIncluded && !noneIncluded;
@@ -38,46 +38,48 @@ export function MappingTable({ columns, allowedTypes, check, disabled = false, o
                 onChange={(e) => onToggleAll(e.target.checked)}
               />
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Column in file
+            <th scope="col" className="px-3 py-3 font-semibold">
+              In your file
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className="px-3 py-3 font-semibold">
               Column name
             </th>
-            <th scope="col" className="w-52 px-3 py-2 font-medium">
-              Type
+            <th scope="col" className="w-56 px-3 py-3 font-semibold">
+              Kind of data
             </th>
-            <th scope="col" className="w-28 px-3 py-2 font-medium">
-              Allow NULL
+            <th scope="col" className="w-32 px-3 py-3 font-semibold">
+              Can be empty
             </th>
-            <th scope="col" className="px-3 py-2 font-medium">
-              Sample values
+            <th scope="col" className="px-3 py-3 font-semibold">
+              Examples
             </th>
-            <th scope="col" className="w-10 px-3 py-2">
-              <span className="sr-only">Reset</span>
+            <th scope="col" className="w-12 py-3 pl-2 pr-5">
+              <span className="sr-only">Undo changes</span>
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-line">
+        <tbody className="divide-y divide-line/70">
           {columns.map((c) => {
             const issues = check.columns.get(c.index);
             const errors = issues?.errors ?? [];
             const warnings = issues?.warnings ?? [];
             const label = c.sourceName || `column ${c.index + 1}`;
             const nameInvalid = c.include && !!issues?.nameInvalid;
+            const helpId = `type-help-${c.index}`;
             return (
-              <tr key={c.index} className={cn("align-top", !c.include && "bg-sunken/40")}>
-                <td className="px-3 py-2.5">
+              <tr key={c.index} className={cn("align-top transition-colors", !c.include && "bg-sunken/50")}>
+                <td className="py-3 pl-5 pr-2">
                   <Checkbox aria-label={`Include ${label}`} checked={c.include} disabled={disabled} onChange={(e) => onChange(c.index, { include: e.target.checked })} />
                 </td>
-                <td className={cn("max-w-[14rem] px-3 py-2.5", !c.include && "text-subtle")}>
-                  <p className="break-words font-medium">{c.sourceName || <span className="italic text-subtle">(no header)</span>}</p>
-                  <p className="mt-0.5 text-2xs text-subtle">
-                    position {c.index + 1}
+                <td className={cn("max-w-[13rem] px-3 py-3", !c.include && "text-subtle")}>
+                  <p className="break-words font-medium">{c.sourceName || <span className="italic text-subtle">(no heading)</span>}</p>
+                  <p className="mt-0.5 text-2xs text-muted">
+                    Column {c.index + 1}
                     {c.nullCount > 0 ? ` · ${c.nullCount} empty` : ""}
+                    {!c.include ? " · left out" : ""}
                   </p>
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2.5">
                   <Input
                     aria-label={`Column name for ${label}`}
                     className="font-mono text-xs"
@@ -110,9 +112,10 @@ export function MappingTable({ columns, allowedTypes, check, disabled = false, o
                     </ul>
                   )}
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2.5">
                   <Select
-                    aria-label={`Type for ${label}`}
+                    aria-label={`Kind of data in ${label}`}
+                    aria-describedby={helpId}
                     value={c.type}
                     disabled={disabled || !c.include}
                     onChange={(e) => {
@@ -122,42 +125,46 @@ export function MappingTable({ columns, allowedTypes, check, disabled = false, o
                   >
                     {allowedTypes.map((t) => (
                       <option key={t} value={t}>
-                        {t}
-                        {t === c.inferredType ? " (detected)" : ""}
+                        {typeLabel(t)}
+                        {t === c.inferredType ? " (suggested)" : ""}
                       </option>
                     ))}
                   </Select>
+                  <p id={helpId} className="mt-1 text-2xs text-muted">
+                    {TYPE_WORDS[c.type]?.help ?? ""}
+                  </p>
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="px-3 py-3">
                   <Checkbox
-                    aria-label={`Allow NULL in ${label}`}
+                    aria-label={`${label} can be empty`}
                     checked={c.nullable}
                     disabled={disabled || !c.include}
                     onChange={(e) => onChange(c.index, { nullable: e.target.checked })}
-                    label={<span className="text-xs text-muted">{c.nullable ? "nullable" : "not null"}</span>}
+                    label={<span className="text-xs text-muted">{c.nullable ? "Yes" : "No, required"}</span>}
                   />
                 </td>
-                <td className={cn("max-w-[18rem] px-3 py-2.5", !c.include && "opacity-60")}>
+                <td className={cn("max-w-[16rem] px-3 py-3", !c.include && "opacity-60")}>
                   <div className="flex flex-wrap gap-1">
-                    {c.sampleValues.length === 0 && <span className="text-xs text-subtle">no samples</span>}
+                    {c.sampleValues.length === 0 && <span className="text-xs text-subtle">No examples</span>}
                     {c.sampleValues.slice(0, 4).map((v, i) =>
                       v === null ? (
-                        <Badge key={i} className="font-mono">
-                          NULL
-                        </Badge>
+                        <span key={i} className="rounded-full bg-sunken px-2 py-0.5 text-2xs italic text-muted">
+                          empty
+                        </span>
                       ) : (
-                        <span key={i} title={v} className="max-w-[9rem] truncate rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-2xs text-fg">
-                          {v === "" ? " " : v}
+                        <span key={i} title={v} className="max-w-[9rem] truncate rounded-full bg-sunken px-2 py-0.5 font-mono text-2xs text-fg ring-1 ring-line/70">
+                          {v === "" ? " " : v}
                         </span>
                       ),
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-2">
+                <td className="py-2.5 pl-2 pr-5">
                   {isEdited(c) && (
                     <IconButton
                       size="sm"
-                      label={`Reset ${label} to the detected settings`}
+                      variant="circle"
+                      label={`Undo your changes to ${label}`}
                       disabled={disabled}
                       onClick={() => onChange(c.index, { name: c.suggestedName, type: c.inferredType, nullable: c.suggestedNullable, include: true })}
                     >

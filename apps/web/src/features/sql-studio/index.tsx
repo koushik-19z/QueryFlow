@@ -1,22 +1,23 @@
 // SQL Studio (plan 3.2): editor tabs, schema sidebar, Monaco editor with live server-side validation,
-// read-only execution, EXPLAIN, AI explanation, saved queries and the mutation -> approval hand-off.
+// read-only execution, EXPLAIN, plain-English explanation, saved queries and the mutation -> approval hand-off.
 // The browser never decides whether SQL is safe: Run is offered only for text the server has answered "allowed" for,
 // and /sql/execute validates again on the server.
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlignLeft, Bookmark, ChevronDown, Database, GitBranch, PanelLeftClose, PanelLeftOpen, Play, Save, ShieldCheck, ShieldAlert, Sparkles } from "lucide-react";
+import { AlignLeft, Bookmark, BookOpen, Cable, ChevronDown, GitBranch, PanelLeftClose, PanelLeftOpen, Play, Save, ShieldCheck, ShieldAlert } from "lucide-react";
 import {
   Button,
   Dropdown,
   EmptyState,
   ErrorState,
-  IconButton,
   LoadingBlock,
   SchemaTree,
   Select,
   SqlEditor,
   cn,
+  isMacLike,
+  plainLanguage,
   useToast,
   type SqlEditorHandle,
 } from "@/components";
@@ -34,6 +35,7 @@ import { errorToMessage, isAbortError, makeMessage, policyOf, type MessageAction
 import { MutationRequestDialog } from "./MutationRequestDialog";
 import { ResultsPanel } from "./ResultsPanel";
 import { SaveQueryModal, SavedQueriesDrawer, savedQueriesKey } from "./SavedQueries";
+import { starterQueries, type StarterQuery } from "./starters";
 import { EMPTY_RUNTIME, isDefaultTitle, useStudioTabs, type ResultPanel, type StudioTab, type TabRuntime } from "./state";
 import { ValidationStrip } from "./ValidationStrip";
 
@@ -47,7 +49,7 @@ const SPLIT_KEY = "qf.sql-studio.split";
 const SCHEMA_OPEN_KEY = "qf.sql-studio.schemaOpen";
 const MAX_MESSAGES = 100;
 const MAX_URL_SQL_CHARS = 20_000;
-const TOOL_TRIGGER = "h-7 gap-1.5 border border-line-strong bg-surface px-2.5 text-xs font-medium text-fg shadow-sm hover:bg-sunken";
+const TOOL_TRIGGER = "h-8 gap-1.5 border border-line-strong bg-surface px-3 text-xs font-medium text-fg shadow-soft hover:bg-sunken";
 
 function readNumber(key: string, fallback: number): number {
   try {
@@ -66,7 +68,8 @@ function readSchemaOpen(): boolean {
   } catch {
     // fall through to the width-based default
   }
-  return window.innerWidth >= 1024;
+  // Below 1280 px the tables panel floats over the editor, so it starts closed there.
+  return window.innerWidth >= 1280;
 }
 
 function store(key: string, value: string): void {
@@ -121,24 +124,27 @@ export default function SqlStudioPage() {
   }, [hasParams, navigate]);
 
   if (!connectionId) {
-    if (connectionsLoading) return <LoadingBlock label="Loading connections…" className="h-full" />;
-    if (connectionsError) return <ErrorState error={connectionsError} title="Could not load connections" className="h-full" />;
+    if (connectionsLoading) return <LoadingBlock label="Loading your databases…" className="h-full" />;
+    if (connectionsError) return <ErrorState error={connectionsError} title="We couldn't load your databases" className="h-full" />;
     return (
-      <EmptyState
-        className="h-full"
-        icon={<Database />}
-        title="No database connection"
-        description="SQL Studio needs a connection to validate and run SQL against. A workspace admin can add one of the preconfigured targets."
-        action={
-          <Link to="/connections" className="qf-link text-sm">
-            Go to Connections
-          </Link>
-        }
-      />
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="qf-card w-full max-w-lg">
+          <EmptyState
+            icon={<Cable />}
+            title="Connect a database first"
+            description="SQL Studio runs your queries against a connected database. A workspace admin can add one on the Databases page."
+            action={
+              <Button variant="primary" onClick={() => navigate("/connections")}>
+                Go to Databases
+              </Button>
+            }
+          />
+        </div>
+      </div>
     );
   }
 
-  return <Workbench key={`${user?.id ?? ""}.${workspace.id}`}connectionId={connectionId} incoming={incoming} />;
+  return <Workbench key={`${user?.id ?? ""}.${workspace.id}`} connectionId={connectionId} incoming={incoming} />;
 }
 
 function Workbench({ connectionId, incoming }: { connectionId: string; incoming: MutableRefObject<Incoming | null> }) {
@@ -268,7 +274,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
   const openMutation = useCallback(
     (tabId: string, text: string) => {
       if (!can.edit) {
-        pushMessage(tabId, { level: "warning", title: "Not run: this statement changes data", body: "Your workspace role cannot request data changes. Editors and above can send a change for approval.", sql: text }, true);
+        pushMessage(tabId, { level: "warning", title: "Not run: this query changes data", body: "Your role can look at data but can't ask for changes. Editors, admins and owners can send a change for approval.", sql: text }, true);
         return;
       }
       const tab = tabsRef.current.find((t) => t.id === tabId);
@@ -285,13 +291,13 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         patch(tabId, { explaining: false, plan, planSql: text });
         pushMessage(tabId, {
           level: "success",
-          title: analyze ? "EXPLAIN ANALYZE finished" : "EXPLAIN finished",
-          body: `${pluralize(plan.hints.length, "hint")} · ${formatDuration(plan.duration_ms)}${analyze ? " · the query was executed to measure it" : " · the query was not executed"}`,
+          title: analyze ? "Plan measured" : "Plan ready",
+          body: `${pluralize(plan.hints.length, "tip")} · took ${formatDuration(plan.duration_ms)}${analyze ? " · the query was run (read-only) to measure it" : " · the query was not run"}`,
           runId: plan.run_id,
         });
       } catch (error) {
         patch(tabId, { explaining: false, planError: error, plan: null, planSql: null });
-        pushMessage(tabId, errorToMessage(error, "Explain plan failed", text));
+        pushMessage(tabId, errorToMessage(error, "Couldn't get the plan", text));
       }
       void queryClient.invalidateQueries({ queryKey: ["history", workspace.id] });
     },
@@ -316,7 +322,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         try {
           policy = await validateSql({ connection_id: connectionId, sql: text, mode: "read_write" });
         } catch (error) {
-          pushMessage(tabId, errorToMessage(error, "Could not validate the selection", text), true);
+          pushMessage(tabId, errorToMessage(error, "Couldn't check the selected text", text), true);
           return;
         }
       }
@@ -326,9 +332,9 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
           tabId,
           {
             level: "error",
-            title: whole ? "Not run: denied by server policy" : "Selection not run: denied by server policy",
-            body: policy.violations[0]?.message ?? "The policy gate denied this statement.",
-            lines: policy.violations.slice(1).map((v) => v.message),
+            title: whole ? "Not run: blocked by the safety rules" : "Selected text not run: blocked by the safety rules",
+            body: plainLanguage(policy.violations[0]?.message ?? "The safety rules don't allow this query."),
+            lines: policy.violations.slice(1).map((v) => plainLanguage(v.message)),
             code: policy.violations[0]?.code ?? "POLICY_DENIED",
             sql: text,
             action: whole ? "validation_details" : undefined,
@@ -362,7 +368,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
           level: result.truncated ? "warning" : "success",
           title: `Returned ${pluralize(result.row_count, "row")} in ${formatDuration(result.duration_ms)}`,
           body: result.truncated
-            ? `The result was cut at the server's ${result.truncation_reason === "byte_limit" ? "size" : "row"} limit; more rows exist. Add a tighter WHERE or LIMIT to see specific rows.`
+            ? `Only the first rows came back because the result hit the ${result.truncation_reason === "byte_limit" ? "size" : "row"} limit. Add a WHERE filter or a LIMIT to see specific rows.`
             : whole
               ? undefined
               : "Ran the selected text only.",
@@ -372,7 +378,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
       } catch (error) {
         if (ctrl.signal.aborted || isAbortError(error)) {
           patch(tabId, { running: false });
-          pushMessage(tabId, { level: "info", title: "Stopped waiting for the result", body: "The request was abandoned in the browser. The server ends the statement itself when it reaches its timeout; a read query changes nothing." });
+          pushMessage(tabId, { level: "info", title: "Stopped waiting for the result", body: "The server stops the query on its own when it reaches the time limit. Reading data never changes anything." });
           return;
         }
         if (isApiError(error) && error.code === "APPROVAL_REQUIRED") {
@@ -383,7 +389,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         patch(tabId, { running: false, runError: error, result: null, resultSql: text });
         const serverPolicy = policyOf(error);
         if (serverPolicy && whole) patch(tabId, { policy: serverPolicy, validatedSql: text });
-        pushMessage(tabId, errorToMessage(error, "Run failed", text));
+        pushMessage(tabId, errorToMessage(error, "The query didn't run", text));
       } finally {
         if (runCtrl.current[tabId] === ctrl) runCtrl.current[tabId] = undefined;
         void queryClient.invalidateQueries({ queryKey: ["history", workspace.id] });
@@ -406,10 +412,10 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
     const tab = tabsRef.current.find((t) => t.id === pending.tabId);
     if (!tab || tab.sql !== pending.sql) return;
     if (state.policy.status === "allowed" && state.policy.statement_type === "select") void run(pending.tabId, pending.sql);
-    else pushMessage(pending.tabId, { level: "info", title: "Not run automatically", body: "The server did not answer \"allowed\" for this statement, so it was only loaded into the editor. Review the validation result." });
+    else pushMessage(pending.tabId, { level: "info", title: "Loaded, not run", body: "This query needs a look before it can run, so we only put it in the editor. See the status bar under the editor." });
   }, [runtime, run, pushMessage]);
 
-  const explainWithAi = useCallback(
+  const explainQuery = useCallback(
     async (tabId: string, text: string, language: "en" | "bn") => {
       patch(tabId, { aiLoading: true, aiError: null, panel: "explanation" });
       try {
@@ -417,7 +423,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         patch(tabId, { aiLoading: false, explanation, explanationSql: text });
       } catch (error) {
         patch(tabId, { aiLoading: false, aiError: error, explanation: null, explanationSql: null });
-        pushMessage(tabId, errorToMessage(error, "AI explanation failed", text));
+        pushMessage(tabId, errorToMessage(error, "Couldn't explain this query", text));
       }
     },
     [connectionId, patch, pushMessage],
@@ -433,7 +439,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
     },
     onError: (error, { tabId, text }) => {
       toast.error(error);
-      pushMessage(tabId, errorToMessage(error, "Format failed", text));
+      pushMessage(tabId, errorToMessage(error, "Couldn't tidy the SQL", text));
     },
   });
 
@@ -447,7 +453,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
     onError: (error, { tab }) => {
       if (error.code === "NOT_FOUND") {
         tabsApi.updateTab(tab.id, { savedQueryId: undefined, savedSql: undefined });
-        toast.error("That saved query no longer exists. Use Save to store this SQL as a new query.");
+        toast.error("That saved query no longer exists. Choose Save to keep this SQL as a new query.");
       } else toast.error(error);
     },
   });
@@ -456,11 +462,11 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
     const existing = tabsRef.current.find((t) => t.savedQueryId === query.id);
     if (existing) {
       tabsApi.setActive(existing.id);
-      if (existing.sql !== query.sql_text) toast.info(`"${query.name}" is already open with edits; showing that tab.`);
+      if (existing.sql !== query.sql_text) toast.info(`"${query.name}" is already open with your edits, so we switched to that tab.`);
     } else {
       const id = tabsApi.addTab({ title: query.name, sql: query.sql_text, savedQueryId: query.id, savedSql: query.sql_text });
       if (!id) {
-        toast.error("Tab limit reached. Close a tab, then open the saved query again.");
+        toast.error("You have the most tabs allowed. Close one, then open the saved query again.");
         return;
       }
     }
@@ -470,10 +476,10 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
   function addIncomingTab(init: Partial<Omit<StudioTab, "id">>, origin: string): string | null {
     const id = tabsApi.addTab(init);
     if (!id) {
-      toast.error("Tab limit reached. Close a tab to load the incoming SQL.");
+      toast.error("You have the most tabs allowed. Close one to open this SQL.");
       return null;
     }
-    pushMessage(id, { level: "info", title: `SQL loaded from ${origin}`, body: "It is validated again by the server here, and nothing runs until the server allows it. Statements that change data always go through approval." });
+    pushMessage(id, { level: "info", title: `Query opened from ${origin}`, body: "We check it again here, and nothing runs until it passes. Queries that change data always need approval." });
     return id;
   }
 
@@ -497,10 +503,10 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         .then((draft) => {
           const text = draft.sql ?? draft.candidate_sql;
           if (!text) {
-            toast.error("That AI draft has no SQL to open.");
+            toast.error("That suggested query has no SQL to open.");
             return;
           }
-          addIncomingTab({ title: draft.prompt.slice(0, 60) || "AI draft", sql: text, draftId: draft.draft_id, originSql: text, source: "ask" }, "an AI draft");
+          addIncomingTab({ title: draft.prompt.slice(0, 60) || "Suggested query", sql: text, draftId: draft.draft_id, originSql: text, source: "ask" }, "a question in Ask");
         })
         .catch((error: unknown) => toast.error(error));
     } else {
@@ -515,7 +521,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
     const tab = tabsRef.current.find((t) => t.id === id);
     if (!tab) return;
     const unsaved = tab.sql.trim() !== "" && (tab.savedQueryId === undefined || tab.savedSql !== tab.sql);
-    if (unsaved && !window.confirm(`Close "${tab.title}"? Its SQL text is not saved as a query and will be discarded.`)) return;
+    if (unsaved && !window.confirm(`Close "${tab.title}"? Its SQL isn't saved and will be lost.`)) return;
     closedRef.current.add(id);
     validateCtrl.current[id]?.abort();
     runCtrl.current[id]?.abort();
@@ -535,7 +541,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
   function refreshAndRevalidate() {
     refreshSchema.mutate(connectionId, {
       onSuccess: (result) => {
-        toast.success(result.changed ? `Schema refreshed to version ${result.snapshot.version}.` : "Schema is up to date.");
+        toast.success(result.changed ? "Table list refreshed. The database has changed since last time." : "Table list is up to date.");
         const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
         if (tab) void validateTab(tab.id, tab.sql);
       },
@@ -552,13 +558,13 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
   function onRequested(approval: Approval) {
     const tabId = mutation?.tabId ?? activeId;
     setMutation(null);
-    toast.success("Approval request sent. Nothing has been changed yet.");
+    toast.success("Approval request sent. Nothing has changed yet.");
     pushMessage(
       tabId,
       {
         level: "success",
         title: `Approval requested: ${approval.statement_type.toUpperCase()} on ${approval.target_table}`,
-        body: "The request is waiting for an admin or owner under Approvals. Nothing is written until it is approved; the server validates it again at that point.",
+        body: "An admin or owner will review it on the Approvals page. Nothing changes until it's approved, and it's checked again at that point.",
         sql: approval.sql,
       },
       true,
@@ -602,56 +608,69 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
   const canExplain = status === "allowed" && (statementType === "select" || statementType === "explain") && !rt.explaining;
   const dirtySaved = activeTab.savedQueryId !== undefined && activeTab.savedSql !== sql;
   const runTitle = empty
-    ? "Write a statement first"
+    ? "Write a query first"
     : rt.validateError
-      ? "Validation failed; retry it before running"
+      ? "We couldn't check this query. Try the check again first."
       : !fresh
-        ? "Waiting for the server's validation result"
+        ? "Checking your query…"
         : status === "denied"
-          ? "Denied by server policy; see the validation details"
+          ? "This query isn't allowed. See the status bar for why."
           : rt.running
             ? "A query is already running in this tab"
-            : "Run on the read-only connection (Ctrl/Cmd+Enter; runs the selection if there is one)";
+            : "Run this query, read-only (runs only the selected text if you selected some)";
   const exportName = (isDefaultTitle(activeTab.title) ? "query-result" : activeTab.title.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase()) || "query-result";
+  const starters = useMemo(() => starterQueries(schema.data), [schema.data]);
+  const runHint = isMacLike() ? "⌘ ↵" : "Ctrl ↵";
+
+  function loadStarter(starter: StarterQuery) {
+    if (activeTab.sql.trim() === "") {
+      tabsApi.updateTab(activeId, { sql: starter.sql, title: isDefaultTitle(activeTab.title) ? starter.title : activeTab.title });
+    } else if (!tabsApi.addTab({ title: starter.title, sql: starter.sql })) {
+      toast.error("You have the most tabs allowed. Close one to open the example.");
+      return;
+    }
+    window.requestAnimationFrame(() => editorRef.current?.focus());
+  }
+
+  function toggleSchema() {
+    store(SCHEMA_OPEN_KEY, schemaOpen ? "0" : "1");
+    setSchemaOpen(!schemaOpen);
+  }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Editor tabs */}
-      <div className="flex shrink-0 items-end gap-2 border-b border-line bg-sunken pr-2">
-        <IconButton
-          size="sm"
-          className="mb-1 ml-1"
-          label={schemaOpen ? "Hide schema sidebar" : "Show schema sidebar"}
-          aria-expanded={schemaOpen}
-          aria-controls="studio-schema"
-          onClick={() => {
-            store(SCHEMA_OPEN_KEY, schemaOpen ? "0" : "1");
-            setSchemaOpen(!schemaOpen);
-          }}
-        >
-          {schemaOpen ? <PanelLeftClose aria-hidden="true" /> : <PanelLeftOpen aria-hidden="true" />}
-        </IconButton>
-        <EditorTabs
-          tabs={tabs}
-          activeId={activeId}
-          canAdd={tabsApi.canAdd}
-          busyIds={busyIds}
-          onSelect={tabsApi.setActive}
-          onAdd={() => {
-            tabsApi.addTab();
-            window.requestAnimationFrame(() => editorRef.current?.focus());
-          }}
-          onClose={closeTab}
-          onRename={tabsApi.renameTab}
-        />
-        <Button size="sm" variant="ghost" className="mb-1" icon={<Bookmark />} onClick={() => setSavedOpen(true)}>
-          Saved queries
-        </Button>
-      </div>
+    <div className="flex h-full min-h-0 flex-col gap-3 p-3 sm:px-5 sm:py-4">
+      {/* Page header */}
+      <header className="flex shrink-0 items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold leading-tight tracking-tight">SQL Studio</h1>
+          <p className="mt-0.5 line-clamp-2 text-sm text-muted">
+            Write and run SQL{connection ? ` on ${connection.display_name}` : ""}. Every query is checked before it runs, and reading data never changes it.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            icon={schemaOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
+            aria-expanded={schemaOpen}
+            aria-controls="studio-schema"
+            onClick={toggleSchema}
+          >
+            {schemaOpen ? "Hide tables" : "Show tables"}
+          </Button>
+          <Button size="sm" variant="outline" icon={<Bookmark />} onClick={() => setSavedOpen(true)}>
+            Saved queries
+          </Button>
+        </div>
+      </header>
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 gap-3">
         {schemaOpen && (
-          <aside id="studio-schema" aria-label="Schema" className="absolute inset-y-0 left-0 z-20 flex w-64 flex-col border-r border-line bg-surface shadow-pop lg:static lg:z-auto lg:shrink-0 lg:shadow-none">
+          <aside
+            id="studio-schema"
+            aria-label="Tables"
+            className="absolute inset-y-0 left-0 z-20 flex w-64 flex-col overflow-hidden rounded-2xl bg-surface shadow-pop ring-1 ring-line xl:static xl:z-auto xl:shrink-0 xl:shadow-card xl:ring-line/70"
+          >
             <div className="min-h-0 flex-1">
               <SchemaTree
                 snapshot={schema.data}
@@ -662,130 +681,178 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
                 refreshing={refreshSchema.isPending}
               />
             </div>
-            <p className="shrink-0 border-t border-line px-3 py-1.5 text-2xs text-subtle">
-              Double-click a table or column to insert it at the cursor. {connection ? `Connection: ${connection.display_name}.` : ""}
-            </p>
+            <p className="shrink-0 border-t border-line px-4 py-2 text-2xs leading-4 text-muted">Double-click a table or column to add its name to your query.</p>
           </aside>
         )}
 
         <div ref={columnRef} className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Toolbar */}
-          <div role="toolbar" aria-label="Editor actions" className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface px-2 py-1.5">
-            {isMutation ? (
-              <Button size="sm" variant="primary" icon={<ShieldAlert />} disabled={!can.edit} title={can.edit ? "This statement changes data: preview it and send it for approval" : "Your role cannot request data changes"} onClick={() => openMutation(activeId, sql)}>
-                Request approval
+          {/* Editor card: tabs, toolbar, editor */}
+          <section ref={editorBoxRef} aria-label="Editor" className="qf-card flex min-h-[190px] shrink grow-0 flex-col overflow-hidden" style={{ flexBasis: `${split}%` }}>
+            <div className="flex shrink-0 items-center gap-2 px-3 pt-3">
+              <EditorTabs
+                tabs={tabs}
+                activeId={activeId}
+                canAdd={tabsApi.canAdd}
+                busyIds={busyIds}
+                onSelect={tabsApi.setActive}
+                onAdd={() => {
+                  tabsApi.addTab();
+                  window.requestAnimationFrame(() => editorRef.current?.focus());
+                }}
+                onClose={closeTab}
+                onRename={tabsApi.renameTab}
+              />
+            </div>
+
+            <div role="toolbar" aria-label="Editor actions" className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2.5">
+              {isMutation ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<ShieldAlert />}
+                  disabled={!can.edit}
+                  title={can.edit ? "This query changes data: preview it and send it for approval" : "Your role can look at data but can't ask for changes"}
+                  onClick={() => openMutation(activeId, sql)}
+                >
+                  Request approval
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<Play />}
+                  loading={rt.running}
+                  disabled={!canRun}
+                  title={runTitle}
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
+                  onClick={() => void run(activeId, editorRef.current?.getSelectionOrValue() ?? sql)}
+                >
+                  Run
+                  <span className="ml-0.5 hidden rounded-full bg-black/10 px-1.5 py-px text-[10px] font-medium leading-4 xl:inline" aria-hidden="true">
+                    {runHint}
+                  </span>
+                </Button>
+              )}
+              <Button
+                size="sm"
+                icon={<ShieldCheck />}
+                disabled={empty}
+                loading={rt.validating}
+                title="Check this query against the safety rules now"
+                onClick={() => {
+                  setDetailsOpen(true);
+                  void validateTab(activeId, sql);
+                }}
+              >
+                Check
               </Button>
-            ) : (
-              <Button size="sm" variant="primary" icon={<Play />} loading={rt.running} disabled={!canRun} title={runTitle} onClick={() => void run(activeId, editorRef.current?.getSelectionOrValue() ?? sql)}>
-                Run
+              <Button
+                size="sm"
+                icon={<AlignLeft />}
+                disabled={empty}
+                loading={format.isPending}
+                title="Tidy the layout of the SQL (Shift+Alt+F). This doesn't change what it does."
+                aria-label="Format"
+                onClick={() => format.mutate({ tabId: activeId, text: sql })}
+              >
+                <span className="hidden xl:inline">Format</span>
               </Button>
-            )}
-            <Button size="sm" icon={<ShieldCheck />} disabled={empty} loading={rt.validating} title="Ask the server to validate the statement now" onClick={() => { setDetailsOpen(true); void validateTab(activeId, sql); }}>
-              Validate
-            </Button>
-            <Dropdown
-              label="Explain plan"
-              disabled={!canExplain}
-              triggerClassName={TOOL_TRIGGER}
-              trigger={
-                <>
-                  <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-                  Explain plan
-                  <ChevronDown className="h-3 w-3 text-subtle" aria-hidden="true" />
-                </>
-              }
-              items={[
-                { id: "explain", label: "Explain", description: "Show the estimated plan. The query is not executed.", onSelect: () => void runExplain(activeId, sql, false) },
-                { id: "analyze", label: "Explain analyze", description: "Execute the SELECT (read-only, with the usual limits) to measure real timings.", onSelect: () => void runExplain(activeId, sql, true) },
-              ]}
-            />
-            <Dropdown
-              label="Explain with AI"
-              disabled={empty || rt.aiLoading}
-              triggerClassName={TOOL_TRIGGER}
-              trigger={
-                <>
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  Explain with AI
-                  <ChevronDown className="h-3 w-3 text-subtle" aria-hidden="true" />
-                </>
-              }
-              items={[
-                { id: "en", label: "Explain in English", description: "Plain-language description of what the statement does.", onSelect: () => void explainWithAi(activeId, sql, "en") },
-                { id: "bn", label: "Explain in Bangla (বাংলা)", description: "The same explanation written in Bangla.", onSelect: () => void explainWithAi(activeId, sql, "bn") },
-              ]}
-            />
-            <Button size="sm" icon={<AlignLeft />} disabled={empty} loading={format.isPending} title="Format SQL (Shift+Alt+F). Formatting never implies the statement is allowed." onClick={() => format.mutate({ tabId: activeId, text: sql })}>
-              Format
-            </Button>
-            {activeTab.savedQueryId ? (
               <Dropdown
-                label="Save"
-                disabled={!can.edit || empty || saveChanges.isPending}
+                label="Explain plan"
+                disabled={!canExplain}
                 triggerClassName={TOOL_TRIGGER}
                 trigger={
                   <>
-                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                    Save
-                    <ChevronDown className="h-3 w-3 text-subtle" aria-hidden="true" />
+                    <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden 2xl:inline">Explain plan</span>
+                    <span className="2xl:hidden">Plan</span>
+                    <ChevronDown className="h-3 w-3 text-muted" aria-hidden="true" />
                   </>
                 }
                 items={[
-                  { id: "save", label: "Save changes", description: dirtySaved ? `Update "${activeTab.title}" with the SQL in the editor.` : "No changes since the last save.", disabled: !dirtySaved, onSelect: () => saveChanges.mutate({ tab: activeTab, text: sql }) },
-                  { id: "save-as", label: "Save as new…", description: "Keep the original and store this SQL under a new name.", onSelect: () => setSaveOpen(true) },
+                  { id: "explain", label: "Show the plan", description: "How the database would find the rows. Doesn't run the query.", onSelect: () => void runExplain(activeId, sql, false) },
+                  { id: "analyze", label: "Run and measure", description: "Runs the SELECT read-only to time each step.", onSelect: () => void runExplain(activeId, sql, true) },
                 ]}
               />
-            ) : (
-              <Button size="sm" icon={<Save />} disabled={!can.edit || empty} title={can.edit ? "Save this SQL as a named query for the workspace" : "Editors and above can save queries"} onClick={() => setSaveOpen(true)}>
-                Save
-              </Button>
-            )}
-            <div className="ml-auto flex items-center gap-2">
-              <label htmlFor="studio-max-rows" className="hidden text-xs text-muted sm:block">
-                Rows
-              </label>
-              <Select
-                id="studio-max-rows"
-                aria-label="Maximum rows to return"
-                title="Lower the row cap for this tab's runs. The server's own limit always applies and cannot be raised here."
-                wrapperClassName="w-32"
-                className="h-7 py-0 text-xs"
-                value={maxRows ?? ""}
-                onChange={(e) => setMaxRows(e.target.value ? Number(e.target.value) : null)}
-              >
-                <option value="">Server limit</option>
-                {[10, 50, 100].map((n) => (
-                  <option key={n} value={n}>
-                    Up to {n}
-                  </option>
-                ))}
-              </Select>
+              <Dropdown
+                label="Explain this query"
+                disabled={empty || rt.aiLoading}
+                triggerClassName={TOOL_TRIGGER}
+                trigger={
+                  <>
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden 2xl:inline">Explain this query</span>
+                    <span className="2xl:hidden">Explain</span>
+                    <ChevronDown className="h-3 w-3 text-muted" aria-hidden="true" />
+                  </>
+                }
+                items={[
+                  { id: "en", label: "In English", description: "A plain-English walk-through of what it does.", onSelect: () => void explainQuery(activeId, sql, "en") },
+                  { id: "bn", label: "In Bangla (বাংলা)", description: "The same walk-through, written in Bangla.", onSelect: () => void explainQuery(activeId, sql, "bn") },
+                ]}
+              />
+              {activeTab.savedQueryId ? (
+                <Dropdown
+                  label="Save"
+                  disabled={!can.edit || empty || saveChanges.isPending}
+                  triggerClassName={TOOL_TRIGGER}
+                  trigger={
+                    <>
+                      <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                      Save
+                      <ChevronDown className="h-3 w-3 text-muted" aria-hidden="true" />
+                    </>
+                  }
+                  items={[
+                    { id: "save", label: "Save changes", description: dirtySaved ? `Update "${activeTab.title}" with the SQL in the editor.` : "Nothing has changed since the last save.", disabled: !dirtySaved, onSelect: () => saveChanges.mutate({ tab: activeTab, text: sql }) },
+                    { id: "save-as", label: "Save as new…", description: "Keep the original and save this SQL under a new name.", onSelect: () => setSaveOpen(true) },
+                  ]}
+                />
+              ) : (
+                <Button size="sm" icon={<Save />} disabled={!can.edit || empty} title={can.edit ? "Save this SQL as a named query for the workspace" : "Editors, admins and owners can save queries"} onClick={() => setSaveOpen(true)}>
+                  Save
+                </Button>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <label htmlFor="studio-max-rows" className="hidden text-xs text-muted xl:block">
+                  Show
+                </label>
+                <Select
+                  id="studio-max-rows"
+                  aria-label="Most rows to show"
+                  title="Show fewer rows for this tab. The server's own limit always applies."
+                  wrapperClassName="w-[7.5rem]"
+                  className="h-8 rounded-full py-0 text-xs"
+                  value={maxRows ?? ""}
+                  onChange={(e) => setMaxRows(e.target.value ? Number(e.target.value) : null)}
+                >
+                  <option value="">All rows</option>
+                  {[10, 50, 100].map((n) => (
+                    <option key={n} value={n}>
+                      Up to {n}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-          </div>
 
-          {/* Editor */}
-          <div
-            ref={editorBoxRef}
-            id="studio-editor-panel"
-            role="tabpanel"
-            aria-labelledby={`studio-tab-${activeId}`}
-            className="min-h-[90px] shrink grow-0 bg-surface"
-            style={{ flexBasis: `${split}%` }}
-          >
-            <SqlEditor
-              key={activeId}
-              value={sql}
-              onChange={(value) => tabsApi.updateTab(activeId, { sql: value })}
-              snapshot={schema.data}
-              markers={markers}
-              editorRef={editorRef}
-              onRun={(text) => void run(activeId, text)}
-              onFormat={() => {
-                if (!empty && !format.isPending) format.mutate({ tabId: activeId, text: sql });
-              }}
-              ariaLabel={`SQL editor, ${activeTab.title}`}
-            />
-          </div>
+            {/* Editor */}
+            <div id="studio-editor-panel" role="tabpanel" aria-labelledby={`studio-tab-${activeId}`} className="min-h-[90px] flex-1 border-t border-line/70">
+              <SqlEditor
+                key={activeId}
+                value={sql}
+                onChange={(value) => tabsApi.updateTab(activeId, { sql: value })}
+                snapshot={schema.data}
+                markers={markers}
+                editorRef={editorRef}
+                onRun={(text) => void run(activeId, text)}
+                onFormat={() => {
+                  if (!empty && !format.isPending) format.mutate({ tabId: activeId, text: sql });
+                }}
+                ariaLabel={`SQL editor, ${activeTab.title}`}
+              />
+            </div>
+          </section>
 
           <div
             role="separator"
@@ -805,9 +872,9 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
                 setSplitClamped(split + 4);
               }
             }}
-            className={cn("group flex h-1.5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-line/60 hover:bg-accent/40 focus-visible:bg-accent/60")}
+            className={cn("group flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center rounded-full")}
           >
-            <span className="h-0.5 w-8 rounded-full bg-line-strong group-hover:bg-accent" aria-hidden="true" />
+            <span className="h-1 w-10 rounded-full bg-line-strong transition-colors group-hover:bg-brand group-focus-visible:bg-brand" aria-hidden="true" />
           </div>
 
           <ValidationStrip
@@ -822,12 +889,14 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
             onRequestApproval={() => openMutation(activeId, sql)}
           />
 
-          <div className="min-h-[110px] flex-1 border-t border-line">
+          <div className="mt-2 min-h-[160px] flex-1">
             <ResultsPanel
               runtime={rt}
               currentSql={sql}
               exportName={exportName}
               canRequestApproval={can.edit}
+              starters={starters}
+              onUseStarter={loadStarter}
               onPanelChange={setPanel}
               onCancelRun={() => runCtrl.current[activeId]?.abort()}
               onClearMessages={() => patch(activeId, { messages: [], unread: 0 })}
@@ -865,7 +934,7 @@ function Workbench({ connectionId, incoming }: { connectionId: string; incoming:
         onClose={() => setMutation(null)}
         onRequested={onRequested}
         onError={(error, stage) => {
-          if (mutation) pushMessage(mutation.tabId, errorToMessage(error, stage === "preview" ? "Change preview failed" : "Approval request failed", mutation.sql));
+          if (mutation) pushMessage(mutation.tabId, errorToMessage(error, stage === "preview" ? "Couldn't preview the change" : "Couldn't send the approval request", mutation.sql));
         }}
       />
     </div>

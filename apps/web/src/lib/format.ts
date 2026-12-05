@@ -11,6 +11,13 @@ const dateTimeFmt = new Intl.DateTimeFormat(undefined, {
 const dateFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "2-digit" });
 const numberFmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
+/** One friendly name per database schema, used everywhere tables are grouped ("public" -> "Main tables"). */
+export function tableGroupName(schema: string): string {
+  if (schema === "public") return "Main tables";
+  if (schema === "sandbox") return "Imported tables";
+  return schema;
+}
+
 function parseDate(value: string | number | Date | null | undefined): Date | null {
   if (value === null || value === undefined || value === "") return null;
   const date = value instanceof Date ? value : new Date(value);

@@ -82,7 +82,7 @@ export function Tooltip({ content, children, side = "top", className }: TooltipP
               top: position.top,
               transform: position.placement === "top" ? "translate(-50%, -100%)" : "translate(-50%, 0)",
             }}
-            className="pointer-events-none fixed z-[70] max-w-xs animate-fade-in rounded-md bg-[rgb(23_27_38)] px-2 py-1 text-xs leading-snug text-white shadow-pop dark:bg-[rgb(231_234_240)] dark:text-[rgb(23_27_38)]"
+            className="pointer-events-none fixed z-[70] max-w-xs animate-fade-in rounded-lg bg-ink px-2.5 py-1.5 text-xs font-medium leading-snug text-ink-fg shadow-pop"
           >
             {content}
           </div>,

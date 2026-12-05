@@ -112,7 +112,7 @@ export function Modal({ open, onClose, title, description, size = "md", footer, 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:items-center">
       <div
-        className="fixed inset-0 animate-fade-in bg-black/50 backdrop-blur-[1px]"
+        className="fixed inset-0 animate-fade-in bg-[rgb(20_14_10/0.45)] backdrop-blur-[2px]"
         aria-hidden="true"
         onMouseDown={() => {
           if (dismissable) onClose();
@@ -126,13 +126,13 @@ export function Modal({ open, onClose, title, description, size = "md", footer, 
         aria-describedby={description !== undefined ? descId : undefined}
         tabIndex={-1}
         className={cn(
-          "relative z-10 flex max-h-[calc(100vh-2rem)] w-full animate-pop-in flex-col rounded-xl border border-line bg-raised shadow-pop outline-none",
+          "relative z-10 flex max-h-[calc(100vh-2rem)] w-full animate-pop-in flex-col rounded-3xl border border-line/70 bg-raised shadow-pop outline-none",
           SIZES[size],
         )}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+        <header className="flex items-start justify-between gap-4 px-6 pb-2 pt-6">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-base">
+            <h2 id={titleId} className="text-lg leading-7">
               {title}
             </h2>
             {description !== undefined && (
@@ -146,13 +146,13 @@ export function Modal({ open, onClose, title, description, size = "md", footer, 
             aria-label="Close dialog"
             disabled={!dismissable}
             onClick={onClose}
-            className="-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-fg disabled:opacity-40"
+            className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-muted hover:bg-sunken hover:text-fg disabled:opacity-40"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer !== undefined && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
+        {footer !== undefined && <footer className="flex flex-wrap items-center justify-end gap-2 rounded-b-[inherit] border-t border-line/70 bg-sunken/60 px-6 py-4">{footer}</footer>}
       </div>
     </div>,
     document.body,
@@ -179,18 +179,18 @@ export function Drawer({ open, onClose, title, description, widthClassName = "ma
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end">
-      <div className="fixed inset-0 animate-fade-in bg-black/40" aria-hidden="true" onMouseDown={onClose} />
+      <div className="fixed inset-0 animate-fade-in bg-[rgb(20_14_10/0.4)]" aria-hidden="true" onMouseDown={onClose} />
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={cn("relative z-10 flex h-full w-full animate-slide-in flex-col border-l border-line bg-raised shadow-pop outline-none", widthClassName)}
+        className={cn("relative z-10 flex h-full w-full animate-slide-in flex-col border-l border-line/70 bg-raised shadow-pop outline-none sm:my-2 sm:mr-2 sm:h-[calc(100%-1rem)] sm:rounded-3xl sm:border", widthClassName)}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+        <header className="flex items-start justify-between gap-4 px-6 pb-2 pt-6">
           <div className="min-w-0">
-            <h2 id={titleId} className="truncate text-base">
+            <h2 id={titleId} className="truncate text-lg leading-7">
               {title}
             </h2>
             {description !== undefined && <div className="mt-1 text-sm text-muted">{description}</div>}
@@ -199,13 +199,13 @@ export function Drawer({ open, onClose, title, description, widthClassName = "ma
             type="button"
             aria-label="Close panel"
             onClick={onClose}
-            className="-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-fg"
+            className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-muted hover:bg-sunken hover:text-fg"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer !== undefined && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</footer>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
+        {footer !== undefined && <footer className="flex flex-wrap items-center justify-end gap-2 rounded-b-[inherit] border-t border-line/70 bg-sunken/60 px-6 py-4">{footer}</footer>}
       </div>
     </div>,
     document.body,

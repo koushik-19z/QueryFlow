@@ -48,12 +48,12 @@ export function uid(): string {
 }
 
 export const AGGREGATES: { value: Aggregate; label: string; numericOnly: boolean }[] = [
-  { value: "count", label: "COUNT", numericOnly: false },
-  { value: "count_distinct", label: "COUNT DISTINCT", numericOnly: false },
-  { value: "sum", label: "SUM", numericOnly: true },
-  { value: "avg", label: "AVG", numericOnly: true },
-  { value: "min", label: "MIN", numericOnly: false },
-  { value: "max", label: "MAX", numericOnly: false },
+  { value: "count", label: "Count", numericOnly: false },
+  { value: "count_distinct", label: "Count unique", numericOnly: false },
+  { value: "sum", label: "Total (sum)", numericOnly: true },
+  { value: "avg", label: "Average", numericOnly: true },
+  { value: "min", label: "Lowest", numericOnly: false },
+  { value: "max", label: "Highest", numericOnly: false },
 ];
 
 export function aggregatesForType(type: string | undefined): typeof AGGREGATES {
@@ -168,16 +168,16 @@ export interface BuilderProblem {
 export function findProblems(state: BuilderState): BuilderProblem[] {
   const problems: BuilderProblem[] = [];
   if (!state.base) return problems;
-  if (state.joins.length > 0 && state.columns.length === 0) problems.push({ message: "Pick at least one column. A query with joins needs an explicit column list." });
+  if (state.joins.length > 0 && state.columns.length === 0) problems.push({ message: "Pick at least one column in step 2. When you add related tables, choose which columns to show." });
   const seen = new Set<string>();
   for (const column of state.columns) {
     const alias = column.alias.trim();
     if (!alias) continue;
-    if (!ALIAS_PATTERN.test(alias)) problems.push({ message: `Alias "${alias}" is not valid. Use letters, digits and underscores, starting with a letter or underscore.` });
-    else if (seen.has(alias.toLowerCase())) problems.push({ message: `Alias "${alias}" is used more than once.` });
+    if (!ALIAS_PATTERN.test(alias)) problems.push({ message: `The column name "${alias}" can't be used. Use letters, digits and underscores, starting with a letter or underscore.` });
+    else if (seen.has(alias.toLowerCase())) problems.push({ message: `The column name "${alias}" is used more than once.` });
     seen.add(alias.toLowerCase());
   }
-  if (!Number.isInteger(state.limit) || state.limit < 1) problems.push({ message: "Limit must be a whole number of at least 1." });
+  if (!Number.isInteger(state.limit) || state.limit < 1) problems.push({ message: "The row limit must be a whole number of at least 1." });
   return problems;
 }
 

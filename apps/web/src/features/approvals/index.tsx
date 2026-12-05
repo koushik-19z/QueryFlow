@@ -1,15 +1,18 @@
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Page, PageHeader, TabPanel, Tabs } from "@/components";
+import { CheckSquare, Eye, ImageUp, ShieldCheck } from "lucide-react";
+import { Page, PageHeader, SectionCard, StatCard, TabPanel, Tabs } from "@/components";
 import { listApprovals, listProposals } from "@/lib/api/endpoints";
+import { formatNumber } from "@/lib/format";
 import { useDocumentTitle } from "@/lib/hooks";
 import { useWorkspace } from "@/lib/workspace";
+import { roleName } from "../data-browser/shared";
 import { MutationApprovals } from "./MutationApprovals";
 import { ProposalApprovals } from "./ProposalApprovals";
 
 export default function ApprovalsPage() {
   useDocumentTitle("Approvals");
-  const { workspace, can } = useWorkspace();
+  const { workspace, can, role } = useWorkspace();
   const { approvalId } = useParams();
   const [params, setParams] = useSearchParams();
   const tab = !approvalId && (params.get("tab") === "proposals" || params.has("proposal")) ? "proposals" : "mutations";
@@ -32,18 +35,49 @@ export default function ApprovalsPage() {
         title="Approvals"
         description={
           can.approve
-            ? "Data changes and new tables wait here until you approve or reject them. The server re-validates everything at approval time."
-            : "Requests waiting for an admin or owner. You can follow their status here; only admins and owners can approve."
+            ? "Changes people asked for wait here until you approve or reject them. Nothing changes before you decide."
+            : "Changes waiting for an admin or owner. You can follow them here; only admins and owners can decide."
         }
       />
+
+      <SectionCard tone="muted" title="Overview" subtitle="What's waiting right now." className="mb-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <StatCard
+            icon={<CheckSquare />}
+            label="Data changes waiting"
+            loading={pendingMutations.isLoading}
+            value={pendingMutations.data !== undefined ? formatNumber(pendingMutations.data) : "-"}
+            hint="Edits, new rows and deletes"
+          />
+          <StatCard
+            icon={<ImageUp />}
+            label="New tables waiting"
+            loading={draftProposals.isLoading}
+            value={draftProposals.data !== undefined ? formatNumber(draftProposals.data) : "-"}
+            hint="Found in uploaded diagrams"
+          />
+          <StatCard
+            variant="feature"
+            icon={can.approve ? <ShieldCheck /> : <Eye />}
+            label={can.approve ? "You can decide" : "You can follow along"}
+            value={roleName(role)}
+            hint={
+              can.approve
+                ? "You approve or reject. Risky changes ask you to type a short phrase first, so nothing happens by accident."
+                : "Read-only here: you can see every request and its status, but not approve or reject."
+            }
+          />
+        </div>
+      </SectionCard>
+
       <Tabs
-        label="Approval types"
+        label="Kinds of request"
         className="mb-4"
         value={tab}
         onChange={(id) => setParams(id === "proposals" ? { tab: "proposals" } : {}, { replace: true })}
         tabs={[
           { id: "mutations", label: "Data changes", badge: pendingMutations.data ? pendingMutations.data : undefined },
-          { id: "proposals", label: "Schema proposals", badge: draftProposals.data ? draftProposals.data : undefined },
+          { id: "proposals", label: "New tables", badge: draftProposals.data ? draftProposals.data : undefined },
         ]}
       />
       {tab === "mutations" ? (

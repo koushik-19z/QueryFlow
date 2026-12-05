@@ -30,6 +30,9 @@ MAX_RETRY_AFTER_S = 12.0
 MAX_OUTPUT_TOKENS = 8192
 QUOTA_EXHAUSTED = "quota_exhausted"  # the model's per-day quota is used up; retrying cannot help
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$")
+_NOT_SET_UP_MESSAGE = (
+    "The query assistant is not set up correctly on this server. Ask an administrator to check its settings."
+)
 
 
 class GeminiProvider:
@@ -146,8 +149,7 @@ class GeminiProvider:
     def _call(self, model_id: str, system: str, user: str, response_schema: dict,
               images: list[tuple[str, bytes]] | None, temperature: float, timeout_s: float | None) -> ModelResult:
         if not _MODEL_ID_RE.match(model_id or ""):
-            raise model_error("The configured model id is not valid.", provider=self.name, attempts=0,
-                              reason="bad_model_id")
+            raise model_error(_NOT_SET_UP_MESSAGE, provider=self.name, attempts=0, reason="bad_model_id")
         timeout = float(timeout_s or get_settings().model_timeout_s)
         url = f"{self._api_base}/models/{model_id}:generateContent"
         headers = {"x-goog-api-key": self._api_key, "content-type": "application/json"}
@@ -219,21 +221,21 @@ class GeminiProvider:
                 raise self._fatal(response.status_code, last_reason, attempts)
 
         if last_reason == QUOTA_EXHAUSTED:
-            message = ("The AI model's daily request quota is used up. Try again later, or ask an administrator "
-                       "to change GEMINI_MODEL or the provider plan.")
+            message = ("The query assistant has reached its daily limit. Try again later, or ask an administrator "
+                       "to raise the limit.")
         elif last_reason == "RESOURCE_EXHAUSTED" or last_reason == "HTTP_429":
-            message = "The AI model is rate-limited right now. Wait a moment and try again."
+            message = "The query assistant is busy right now. Wait a moment and try again."
         elif last_reason.startswith("blocked"):
-            message = "The AI model declined to process this request."
+            message = "This request could not be answered. Try rephrasing it."
         else:
-            message = "The AI model did not return a usable answer. Try again."
+            message = "We could not prepare an answer this time. Please try again."
         raise model_error(message, provider=self.name, attempts=attempts, reason=last_reason)
 
     def _fatal(self, status_code: int, reason: str, attempts: int) -> AppError:
         if status_code in (401, 403):
-            message = "The AI model rejected the server's credentials. Ask an administrator to check MODEL_API_KEY."
+            message = "The query assistant could not sign in. Ask an administrator to check its settings."
         elif status_code == 404:
-            message = "The configured AI model was not found. Ask an administrator to check GEMINI_MODEL."
+            message = _NOT_SET_UP_MESSAGE
         else:
-            message = "The AI model rejected the request."
+            message = "The request could not be answered. Try rephrasing it."
         return model_error(message, provider=self.name, attempts=attempts, reason=reason)

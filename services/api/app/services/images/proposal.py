@@ -15,9 +15,12 @@ from app.core.identifiers import normalize_column_type, sanitize_identifier
 from app.schemas.images import CARDINALITIES, MAX_ATTRIBUTES, MAX_ENTITIES, SOURCE_TYPES
 
 LOW_CONFIDENCE_THRESHOLD = 0.7
-HANDWRITTEN_WARNING = "Handwritten source: review every field."
-INSTRUCTION_WARNING = "Image contains instruction-like text; it was treated as content only."
-NO_CONTENT_WARNING = "No tables or entities were detected in the image."
+HANDWRITTEN_WARNING = "This looks handwritten, so please check every table and column."
+INSTRUCTION_WARNING = (
+    "The picture contains text that looks like instructions. "
+    "It was read as plain content and ignored as a command."
+)
+NO_CONTENT_WARNING = "No tables were found in the picture."
 MAX_WARNINGS = 40
 MAX_SAMPLE_ROWS = 10
 _INSTRUCTION_RE = re.compile(
@@ -102,8 +105,8 @@ def normalize_body(raw: dict, *, strict: bool, hint: str | None = None) -> dict:
     raw_entities = raw.get("entities") if isinstance(raw.get("entities"), list) else []
     if len(raw_entities) > MAX_ENTITIES:
         if strict:
-            raise invalid(f"A proposal can have at most {MAX_ENTITIES} entities.", ["body", "proposal", "entities"])
-        warnings.append(f"Only the first {MAX_ENTITIES} entities were kept.")
+            raise invalid(f"A design can have at most {MAX_ENTITIES} tables.", ["body", "proposal", "entities"])
+        warnings.append(f"Only the first {MAX_ENTITIES} tables were kept.")
         raw_entities = raw_entities[:MAX_ENTITIES]
 
     entities: list[dict] = []
@@ -115,29 +118,29 @@ def normalize_body(raw: dict, *, strict: bool, hint: str | None = None) -> dict:
         original = str(item.get("name") or "")
         loc = ["body", "proposal", "entities", e_index, "name"]
         if strict and not _has_identifier_chars(original):
-            raise invalid(f"Entity name {_short(original, 40)!r} has no usable letters or digits.", loc)
+            raise invalid(f"Table name {_short(original, 40)!r} has no usable letters or digits.", loc)
         name = _name(original, fallback="entity")
         if name in taken:
             if strict:
-                raise invalid(f"Entity name {name} is used more than once.", loc)
+                raise invalid(f"Table name {name} is used more than once.", loc)
             base, counter = name, 2
             while name in taken:
                 suffix = f"_{counter}"
                 name = base[: 63 - len(suffix)] + suffix
                 counter += 1
-            warnings.append(f"Two entities were both named {base}; one was renamed to {name}.")
+            warnings.append(f"Two tables were both named {base}; one was renamed to {name}.")
         taken.add(name)
         entity_names.setdefault(_lookup_key(original), name)
         entity_names.setdefault(name, name)
         if not strict and original.strip() and original.strip() != name and _lookup_key(original) != name:
-            warnings.append(f"Entity {_short(original, 40)} was renamed to {name}.")
+            warnings.append(f"Table {_short(original, 40)} was renamed to {name}.")
 
         raw_attributes = item.get("attributes") if isinstance(item.get("attributes"), list) else []
         if len(raw_attributes) > MAX_ATTRIBUTES:
             if strict:
-                raise invalid(f"Entity {name} has more than {MAX_ATTRIBUTES} attributes.",
+                raise invalid(f"Table {name} has more than {MAX_ATTRIBUTES} columns.",
                               ["body", "proposal", "entities", e_index, "attributes"])
-            warnings.append(f"Only the first {MAX_ATTRIBUTES} attributes of {name} were kept.")
+            warnings.append(f"Only the first {MAX_ATTRIBUTES} columns of {name} were kept.")
             raw_attributes = raw_attributes[:MAX_ATTRIBUTES]
         attributes: list[dict] = []
         attribute_taken: set[str] = set()
@@ -147,26 +150,26 @@ def normalize_body(raw: dict, *, strict: bool, hint: str | None = None) -> dict:
             a_original = str(attr.get("name") or "")
             a_loc = ["body", "proposal", "entities", e_index, "attributes", a_index, "name"]
             if strict and not _has_identifier_chars(a_original):
-                raise invalid(f"Attribute name {_short(a_original, 40)!r} in {name} has no usable letters or digits.",
+                raise invalid(f"Column name {_short(a_original, 40)!r} in {name} has no usable letters or digits.",
                               a_loc)
             a_name = _name(a_original, fallback="col")
             if a_name in attribute_taken:
                 if strict:
-                    raise invalid(f"Attribute name {a_name} is used more than once in {name}.", a_loc)
+                    raise invalid(f"Column name {a_name} is used more than once in {name}.", a_loc)
                 base, counter = a_name, 2
                 while a_name in attribute_taken:
                     suffix = f"_{counter}"
                     a_name = base[: 63 - len(suffix)] + suffix
                     counter += 1
-                warnings.append(f"{name} had two attributes named {base}; one was renamed to {a_name}.")
+                warnings.append(f"{name} had two columns named {base}; one was renamed to {a_name}.")
             attribute_taken.add(a_name)
 
             hint_text = str(attr.get("type_hint") or "")
             type_hint, recognized = normalize_column_type(hint_text)
             if not recognized:
                 warnings.append(
-                    f"{name}.{a_name}: type hint {_short(hint_text, 30)!r} is not supported; using text."
-                    if hint_text.strip() else f"{name}.{a_name}: no type was given; using text.")
+                    f"{name}.{a_name}: column type {_short(hint_text, 30)!r} isn't supported, so it will be text."
+                    if hint_text.strip() else f"{name}.{a_name}: no column type was given, so it will be text.")
             key = attr.get("key")
             key = key.lower() if isinstance(key, str) else None
             if key not in ("primary", "foreign", "unique"):
@@ -216,9 +219,9 @@ def normalize_body(raw: dict, *, strict: bool, hint: str | None = None) -> dict:
         if source is None or target is None:
             missing = item.get("from_entity") if source is None else item.get("to_entity")
             if strict:
-                raise invalid(f"Relationship {r_index + 1} refers to entity {_short(missing, 40)!r}, which is not in "
-                              "the proposal.", ["body", "proposal", "relationships", r_index])
-            warnings.append(f"A relationship to unknown entity {_short(missing, 40)} was dropped.")
+                raise invalid(f"Link {r_index + 1} points to table {_short(missing, 40)!r}, which is not in "
+                              "this design.", ["body", "proposal", "relationships", r_index])
+            warnings.append(f"A link to an unknown table, {_short(missing, 40)}, was dropped.")
             continue
         cardinality = str(item.get("cardinality") or "").lower()
         if cardinality not in CARDINALITIES:

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import { Button, cn, Input, Select } from "@/components";
 import type { FilterOp, JsonValue } from "@/lib/api/types";
-import { filterValueText, kindOfType, OP_LABELS, OP_SYMBOLS, opNeedsValue, opsForKind, parseFilterValue, type ValueKind } from "./values";
+import { filterValueText, kindOfType, OP_LABELS, OP_SYMBOLS, opNeedsValue, opsForKind, parseFilterValue, typeWord, type ValueKind } from "./values";
 
 /** A column the user may filter on. `id` is opaque to this component ("cgpa" or "public.students.cgpa"). */
 export interface FilterColumn {
@@ -42,9 +42,9 @@ function placeholderFor(kind: ValueKind, op: FilterOp): string {
     case "time":
       return "HH:MM:SS";
     case "uuid":
-      return "UUID";
+      return "Unique ID";
     default:
-      return "Value";
+      return "Type a value";
   }
 }
 
@@ -157,12 +157,12 @@ export function FilterBuilder({ columns, onAdd, disabled = false, disabledReason
       {needsValue && (
         <div className="min-w-[10rem] flex-[2]">
           <label htmlFor={valueInputId} className="mb-1 block text-xs font-medium text-muted">
-            Value{column ? <span className="ml-1 font-normal text-subtle">({column.type})</span> : null}
+            Value{column ? <span className="ml-1 font-normal text-muted">({typeWord(kind)})</span> : null}
           </label>
           {booleanChoice ? (
             <Select id={valueInputId} value={text || "true"} disabled={disabled} onChange={(e) => setText(e.target.value)}>
-              <option value="true">true</option>
-              <option value="false">false</option>
+              <option value="true">Yes (true)</option>
+              <option value="false">No (false)</option>
             </Select>
           ) : (
             <Input
@@ -182,7 +182,7 @@ export function FilterBuilder({ columns, onAdd, disabled = false, disabledReason
           )}
         </div>
       )}
-      <Button type="submit" icon={<Plus />} disabled={disabled || !column} title={disabled ? disabledReason : undefined}>
+      <Button type="submit" variant="dark" icon={<Plus />} disabled={disabled || !column} title={disabled ? disabledReason : undefined}>
         Add filter
       </Button>
       {(error || (disabled && disabledReason)) && (
@@ -207,24 +207,28 @@ export function FilterChips({ chips, onRemove, onClear, className }: { chips: Fi
   return (
     <ul className={cn("flex flex-wrap items-center gap-1.5", className)} aria-label="Active filters">
       {chips.map((chip, index) => (
-        <li key={chip.key} className="inline-flex max-w-full items-center gap-1 rounded-full border border-accent/25 bg-accent-soft py-0.5 pl-2.5 pr-1 text-xs text-fg">
+        <li
+          key={chip.key}
+          title={`${chip.label} ${OP_LABELS[chip.op]} ${filterValueText(chip.value)}`.trim()}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent-soft py-1 pl-3 pr-1 text-xs text-fg ring-1 ring-accent/20"
+        >
           <span className="truncate">
-            <span className="font-mono font-medium">{chip.label}</span> <span className="text-muted">{OP_SYMBOLS[chip.op]}</span>{" "}
+            <span className="font-mono font-semibold">{chip.label}</span> <span className="font-semibold text-accent">{OP_SYMBOLS[chip.op]}</span>{" "}
             {opNeedsValue(chip.op) && <span className="font-mono">{filterValueText(chip.value)}</span>}
           </span>
           <button
             type="button"
             onClick={() => onRemove(index)}
             aria-label={`Remove filter ${chip.label} ${OP_LABELS[chip.op]} ${filterValueText(chip.value)}`}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface hover:text-fg"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface/70 text-muted transition-colors hover:bg-surface hover:text-fg"
           >
-            <X className="h-3 w-3" aria-hidden="true" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </li>
       ))}
       {onClear && chips.length > 1 && (
         <li>
-          <button type="button" onClick={onClear} className="qf-link px-1 text-xs">
+          <button type="button" onClick={onClear} className="rounded-full px-2.5 py-1 text-xs font-medium text-muted hover:bg-sunken hover:text-fg">
             Clear all
           </button>
         </li>

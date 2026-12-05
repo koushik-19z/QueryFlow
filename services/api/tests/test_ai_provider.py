@@ -155,7 +155,7 @@ def test_gemini_daily_quota_without_a_usable_fallback_is_a_clear_error(fallback)
     with pytest.raises(AppError) as error:
         provider.generate_json(system="s", user="u", response_schema=SCHEMA)
     assert error.value.code == "MODEL_ERROR" and error.value.details["reason"] == "quota_exhausted"
-    assert "daily request quota" in error.value.message and len(seen) == 1 and sleeps == []
+    assert "daily limit" in error.value.message and len(seen) == 1 and sleeps == []
 
 
 def test_gemini_daily_quota_on_both_models_fails_after_two_calls():
@@ -197,7 +197,7 @@ def test_provider_selection_and_override(monkeypatch):
 
 
 def test_prompt_versions_are_the_contract_values():
-    assert ai.PROMPT_VERSIONS == {"sql_draft": "sql-draft/v1", "sql_explain": "sql-explain/v1",
+    assert ai.PROMPT_VERSIONS == {"sql_draft": "sql-draft/v2", "sql_explain": "sql-explain/v2",
                                   "image_schema": "image-schema/v1"}
 
 

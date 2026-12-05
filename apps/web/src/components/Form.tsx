@@ -15,7 +15,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ className, invalid, ...rest }, ref) {
-  return <input ref={ref} aria-invalid={invalid || undefined} className={cn("qf-field h-9", invalid && "qf-field-invalid", className)} {...rest} />;
+  return <input ref={ref} aria-invalid={invalid || undefined} className={cn("qf-field h-10", invalid && "qf-field-invalid", className)} {...rest} />;
 });
 
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
@@ -49,12 +49,12 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       <select
         ref={ref}
         aria-invalid={invalid || undefined}
-        className={cn("qf-field h-9 cursor-pointer appearance-none pr-8", invalid && "qf-field-invalid", className)}
+        className={cn("qf-field h-10 cursor-pointer appearance-none pr-9", invalid && "qf-field-invalid", className)}
         {...rest}
       >
         {children}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
+      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
     </span>
   );
 });
@@ -71,7 +71,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
       ref={ref}
       id={inputId}
       type="checkbox"
-      className={cn("h-4 w-4 shrink-0 cursor-pointer rounded border-line-strong accent-[rgb(var(--qf-accent))] disabled:cursor-not-allowed", className)}
+      className={cn("h-4 w-4 shrink-0 cursor-pointer rounded border-line-strong accent-[rgb(var(--qf-brand))] disabled:cursor-not-allowed", className)}
       {...rest}
     />
   );
@@ -86,7 +86,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
 
 export const Label = forwardRef<HTMLLabelElement, LabelHTMLAttributes<HTMLLabelElement>>(function Label({ className, children, ...rest }, ref) {
   return (
-    <label ref={ref} className={cn("mb-1 block text-xs font-medium text-muted", className)} {...rest}>
+    <label ref={ref} className={cn("mb-1.5 block text-xs font-semibold text-fg/80", className)} {...rest}>
       {children}
     </label>
   );
@@ -116,11 +116,11 @@ export function Field({ label, htmlFor, hint, error, required, className, childr
       </Label>
       {children}
       {error ? (
-        <p role="alert" className="mt-1 text-xs text-danger">
+        <p role="alert" className="mt-1.5 text-xs text-danger">
           {error}
         </p>
       ) : hint ? (
-        <p className="mt-1 text-xs text-subtle">{hint}</p>
+        <p className="mt-1.5 text-xs text-muted">{hint}</p>
       ) : null}
     </div>
   );

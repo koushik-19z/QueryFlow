@@ -2,18 +2,19 @@
 
 - Status: Accepted
 - Date: 2026-12-05
-- Deciders: QueryFlow architect (binding for all engineers on the prototype)
+- Deciders: the QueryFlow team (everyone working on the prototype follows it)
 - Plan references: sections 4, 7, 8.2, 13.1, 13.2 (task 1)
 
 ## Context
 
-QueryFlow turns plain language and images into reviewable SQL and runs it under
-strict controls. The first release is a university DBMS demonstrator built by a
-small team working in parallel. It must be credible on safety (plan 7.1: "the
-model proposes, the backend validates, the database enforces, the user approves")
-and must actually run on a developer laptop and in a single container.
+QueryFlow turns plain-language questions and pictures of table designs into SQL
+that a person can review, and runs it under strict controls. The first release
+is a university DBMS project built by a small team working in parallel. It has
+to be believable on safety (plan 7.1: "the model proposes, the backend
+validates, the database enforces, the user approves"), and it has to actually
+run on a laptop and in a single container.
 
-Forces:
+What pushed us toward this decision:
 
 1. Safety logic (parse, ground, authorize, limit, audit) must sit in ONE place
    that every execution path goes through. Spreading it across network services
@@ -47,8 +48,8 @@ Forces:
 5. **Preconfigured targets only.** A connection profile references a server-side
    `target_key`. No host, port, user, password or URL is ever accepted from a
    client or returned to one.
-6. **Model on the proposal side of the trust boundary.** The AI adapter returns
-   JSON artifacts. It has no database handle, no tools, and its output goes
+6. **The query assistant service only proposes.** Its adapter (`services.ai`)
+   returns JSON. It has no database handle and no tools, and its output goes
    through exactly the same SQLGlot policy gate as hand-written SQL.
 7. **Synchronous request handling.** Route handlers are plain `def` functions run
    in FastAPI's threadpool with synchronous SQLAlchemy/psycopg and `httpx.Client`.
@@ -74,7 +75,7 @@ Negative / accepted trade-offs:
 
 - No MySQL/SQLite support (F-023 is out of scope). Adding one requires a new
   introspection adapter, dialect-specific policy fixtures and role bootstrap.
-- Vertical scaling only. Model calls occupy a worker thread for their duration;
+- Vertical scaling only. Calls to the query assistant service hold a worker thread for their duration;
   acceptable for a demo, revisit with a queue if concurrency grows.
 - In-process rate limiting and a local upload directory are single-node designs.
 - Approved DDL is limited to creating new tables in `sandbox`; QueryFlow cannot
@@ -82,16 +83,16 @@ Negative / accepted trade-offs:
 
 ## Alternatives considered
 
-- **Microservices (policy, execution, AI as separate services):** rejected;
+- **Microservices (policy, execution and the query assistant adapter as separate services):** rejected;
   adds network trust boundaries and deployment cost with no MVP benefit.
 - **Multi-dialect from day one via SQLGlot transpilation:** rejected; transpiled
   SQL is not proof of equivalent permission behaviour.
 - **User-supplied connection strings:** rejected for the MVP (SSRF, credential
   custody). A later release should use an outbound customer-side connector.
-- **Letting the model call an execution tool:** rejected outright (plan 5.5).
+- **Letting the query assistant service call an execution tool:** rejected outright (plan 5.5).
 
 ## Revisit when
 
 - A second dialect is funded, or
 - an external (non-preconfigured) database must be reached, or
-- image/model latency requires background jobs.
+- slow diagram reading or slow answers from the query assistant service require background jobs.

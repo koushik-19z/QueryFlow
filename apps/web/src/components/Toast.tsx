@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { errorMessage } from "@/lib/api/client";
+import { describeError, plainLanguage } from "./Feedback";
 import { cn } from "./cn";
 
 type ToastKind = "success" | "error" | "info";
@@ -13,7 +13,7 @@ interface ToastItem {
 
 export interface ToastApi {
   success(message: string): void;
-  /** Accepts a string or any thrown value (ApiError messages are shown as-is). */
+  /** Accepts a string or any thrown value (ApiError messages are shown in plain language). */
   error(message: string | unknown): void;
   info(message: string): void;
 }
@@ -21,9 +21,15 @@ export interface ToastApi {
 const ToastContext = createContext<ToastApi | null>(null);
 
 const ICONS: Record<ToastKind, ReactNode> = {
-  success: <CheckCircle2 className="h-4 w-4 text-success" aria-hidden="true" />,
-  error: <AlertCircle className="h-4 w-4 text-danger" aria-hidden="true" />,
-  info: <Info className="h-4 w-4 text-info" aria-hidden="true" />,
+  success: <CheckCircle2 className="h-4 w-4" aria-hidden="true" />,
+  error: <AlertCircle className="h-4 w-4" aria-hidden="true" />,
+  info: <Info className="h-4 w-4" aria-hidden="true" />,
+};
+
+const ICON_TONES: Record<ToastKind, string> = {
+  success: "bg-success-soft text-success",
+  error: "bg-danger-soft text-danger",
+  info: "bg-accent-soft text-accent",
 };
 
 const MAX_VISIBLE = 4;
@@ -41,7 +47,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const push = useCallback(
-    (kind: ToastKind, message: string) => {
+    (kind: ToastKind, raw: string) => {
+      const message = plainLanguage(raw);
       const id = nextId.current++;
       setItems((prev) => [...prev.filter((t) => !(t.kind === kind && t.message === message)), { id, kind, message }].slice(-MAX_VISIBLE));
       timers.current.set(
@@ -63,7 +70,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const api = useMemo<ToastApi>(
     () => ({
       success: (message) => push("success", message),
-      error: (message) => push("error", typeof message === "string" ? message : errorMessage(message)),
+      error: (message) => push("error", typeof message === "string" ? message : describeError(message).message),
       info: (message) => push("info", message),
     }),
     [push],
@@ -78,18 +85,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={item.id}
               role={item.kind === "error" ? "alert" : "status"}
-              className={cn(
-                "pointer-events-auto flex animate-pop-in items-start gap-2.5 rounded-lg border bg-raised px-3 py-2.5 text-sm shadow-pop",
-                item.kind === "error" ? "border-danger/40" : item.kind === "success" ? "border-success/40" : "border-line-strong",
-              )}
+              className="pointer-events-auto flex animate-pop-in items-start gap-3 rounded-2xl border border-line bg-raised px-3.5 py-3 text-sm shadow-pop"
             >
-              <span className="mt-0.5 shrink-0">{ICONS[item.kind]}</span>
-              <p className="min-w-0 flex-1 break-words text-fg">{item.message}</p>
+              <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-full", ICON_TONES[item.kind])}>{ICONS[item.kind]}</span>
+              <p className="min-w-0 flex-1 self-center break-words text-fg">{item.message}</p>
               <button
                 type="button"
                 aria-label="Dismiss notification"
                 onClick={() => dismiss(item.id)}
-                className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-subtle hover:bg-sunken hover:text-fg"
+                className="-mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-subtle hover:bg-sunken hover:text-fg"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

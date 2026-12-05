@@ -3,11 +3,19 @@
 export { cn } from "./cn";
 
 // Primitives
-export { Button, IconButton, type ButtonProps, type ButtonVariant, type ButtonSize, type IconButtonProps } from "./Button";
+export {
+  Button,
+  IconButton,
+  type ButtonProps,
+  type ButtonVariant,
+  type ButtonSize,
+  type IconButtonProps,
+  type IconButtonVariant,
+} from "./Button";
 export { Input, Textarea, Select, Checkbox, Label, Field, type InputProps, type TextareaProps, type SelectProps, type CheckboxProps, type FieldProps } from "./Form";
-export { Card, PageHeader, Page, type CardProps, type PageHeaderProps } from "./Card";
-export { Badge, RiskBadge, StatusBadge, type BadgeProps, type BadgeTone } from "./Badge";
-export { Tabs, TabPanel, type TabsProps, type TabItem } from "./Tabs";
+export { Card, SectionCard, PageHeader, Page, type CardProps, type SectionCardProps, type PageHeaderProps } from "./Card";
+export { Badge, RiskBadge, StatusBadge, StatusPill, statusTone, statusLabel, type BadgeProps, type BadgeTone, type StatusPillProps } from "./Badge";
+export { Tabs, TabPanel, SegmentedControl, type TabsProps, type TabItem, type SegmentedControlProps, type SegmentedOption } from "./Tabs";
 export { Modal, Drawer, type ModalProps, type DrawerProps } from "./Modal";
 export { ToastProvider, useToast, type ToastApi } from "./Toast";
 export {
@@ -19,6 +27,8 @@ export {
   ErrorState,
   ErrorBanner,
   describeError,
+  plainLanguage,
+  productVoice,
   type SpinnerProps,
   type EmptyStateProps,
   type ErrorStateProps,
@@ -29,6 +39,22 @@ export { CodeBlock, type CodeBlockProps } from "./CodeBlock";
 export { Tooltip, type TooltipProps } from "./Tooltip";
 export { Dropdown, type DropdownProps, type DropdownItem } from "./Dropdown";
 export { Table, THead, TBody, TR, TH, TD, Pagination, type TRProps, type PaginationProps } from "./Table";
+
+// Dashboard building blocks
+export {
+  StatCard,
+  Sparkline,
+  MiniBarChart,
+  TrendChip,
+  percentChange,
+  type StatCardProps,
+  type SparklineProps,
+  type MiniBarChartProps,
+  type MiniBarDatum,
+  type TrendChipProps,
+} from "./DataViz";
+export { Avatar, KeyHint, initialsOf, isMacLike, type AvatarProps, type KeyHintProps } from "./Avatar";
+export { useChartColors, type ChartColors } from "./chartTheme";
 
 // Domain
 export { PolicyBadge, PolicyChecks, ValidationPanel, type PolicyChecksProps, type ValidationPanelProps } from "./PolicyChecks";

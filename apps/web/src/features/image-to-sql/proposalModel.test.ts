@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProposalBody } from "@/lib/api/types";
-import { buildType, parseType, relationshipReference, removeEntity, renameEntity, updateAttribute } from "./proposalModel";
+import { buildType, confidenceLevel, parseType, relationshipReference, removeEntity, renameEntity, updateAttribute } from "./proposalModel";
 
 function library(): ProposalBody {
   return {
@@ -96,5 +96,19 @@ describe("editing keeps references consistent", () => {
     expect(next.entities.map((e) => e.name)).toEqual(["books"]);
     expect(next.relationships).toEqual([]);
     expect(next.entities[0].attributes[1]).toMatchObject({ key: null, references: null });
+  });
+});
+
+describe("confidenceLevel", () => {
+  it("maps raw scores to plain words around the review threshold", () => {
+    expect(confidenceLevel(0.95, 0.7)).toBe("high");
+    expect(confidenceLevel(0.85, 0.7)).toBe("high");
+    expect(confidenceLevel(0.8, 0.7)).toBe("medium");
+    expect(confidenceLevel(0.7, 0.7)).toBe("medium");
+    expect(confidenceLevel(0.69, 0.7)).toBe("low");
+    expect(confidenceLevel(Number.NaN, 0.7)).toBe("low");
+    // A threshold above the "high" line leaves no medium band.
+    expect(confidenceLevel(0.9, 0.9)).toBe("high");
+    expect(confidenceLevel(0.89, 0.9)).toBe("low");
   });
 });

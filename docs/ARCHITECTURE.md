@@ -1,9 +1,20 @@
 # QueryFlow architecture
 
-Binding for every engineer on the prototype. The HTTP contract and the shared
-Python/TypeScript interfaces live in [`API.md`](./API.md). The decision record is
+This document explains how QueryFlow is put together: which parts talk to
+which, where we draw the trust boundaries, and the conventions we agreed on so
+that several of us could work on the code at the same time. The HTTP contract
+and the shared Python and TypeScript interfaces are in [`API.md`](./API.md). The
+reasons for the overall shape are in
 [`adr/ADR-001-postgresql-first-modular-monolith.md`](./adr/ADR-001-postgresql-first-modular-monolith.md).
-If code must deviate from either document, change the document in the same change.
+If the code has to differ from either document, we update the document in the
+same change.
+
+We split the work between sub-teams, and their short names appear below:
+`be-foundation` (core backend, databases, auth), `be-sql` (SQL check, execution,
+data browser, approvals, imports), `be-ai` (questions, explanations, diagram
+reading), `fe-shell` (app shell, shared components, account pages), `fe-studio`
+(SQL Studio), `fe-data` (table browser, builder, import) and `fe-ai` (Ask,
+Diagram to tables, schema diagram). The names are about ownership only.
 
 Contents
 
@@ -46,15 +57,24 @@ Contents
                                         authenticated /api/v1/assets/{id}/content)
 ```
 
-- One deployable. In production FastAPI serves `apps/web/dist` at `/` with SPA
-  fallback (any non-`/api` path that is not a file returns `index.html`) and the
-  API under `/api/v1`. In development Vite (5173) proxies `/api` to the API (8000).
-- Component responsibilities and "must not do" rules follow plan 4.2 verbatim.
+There is one deployable. In production FastAPI serves `apps/web/dist` at `/`
+with an SPA fallback (any non-`/api` path that is not a file returns
+`index.html`) and the API under `/api/v1`. In development Vite (port 5173)
+proxies `/api` to the API (port 8000). What each component is responsible for,
+and what it must not do, follows section 4.2 of our project plan.
+
+The web app is a light dashboard UI (white cards on a soft grey canvas, an
+orange accent, an optional warm dark theme). The Home page gets its numbers
+from one read-only route, `GET /overview`, which counts only the caller's own
+runs and browses in a workspace and never returns SQL text or rows.
 
 ## 2. Trust boundaries
 
-The non-negotiable rule (plan 7.1): **the model proposes, the backend validates,
-the database enforces, the user approves.** No layer is sufficient alone.
+The rule we started from (plan 7.1) is: **the model proposes, the backend
+validates, the database enforces, the user approves.** No single layer is
+trusted on its own. "Model" here means the external query assistant service
+that drafts SQL and reads diagrams; its output is always treated as untrusted
+input.
 
 | # | Boundary | What crosses it | Control |
 |---|----------|-----------------|---------|
@@ -65,7 +85,8 @@ the database enforces, the user approves.** No layer is sufficient alone.
 | 5 | Target DB | Native privileges | Reader cannot write (no privileges and `default_transaction_read_only=on`); writer cannot run DDL; `CREATE` on `public` is revoked from everyone but the owner. |
 | 6 | User approval | Consequential change | Mutations and DDL run only after an explicit approve action by an admin/owner, with typed confirmation for high-risk operations and for all DDL. |
 
-Model-specific rules (be-ai):
+Two extra rules apply to the code that talks to the query assistant service
+(be-ai):
 
 - `services/ai` and `services/images` MUST NOT import `app.db.targets` engines for
   query execution and MUST NOT call `services.execution`. The single exception is
@@ -152,9 +173,9 @@ Owned by the platform role in `PLATFORM_DATABASE_URL`. Managed only by Alembic
 (`services/api/migrations`). Tables: `users`, `workspaces`, `workspace_members`,
 `db_connections`, `schema_snapshots`, `query_drafts`, `query_runs`, `approvals`,
 `uploaded_assets`, `image_proposals`, `audit_events`, `saved_queries`,
-`sandbox_tables`. Column-level
-definitions are in `API.md` section 5 and are binding (be-sql and be-ai write to
-models that be-foundation owns).
+`sandbox_tables`. The column-level
+definitions are in `API.md` section 5, and everyone follows them, because be-sql
+and be-ai write to models that be-foundation owns.
 
 ### 4.2 Target database `university`
 
@@ -227,8 +248,9 @@ Engines are created once per `(target_key, role)` with small pools
 
 ## 6. Repository layout and file-level ownership
 
-Rule: create or edit files only inside your owned paths. If you need something in
-another owner's file, make the smallest additive edit and report it.
+Each sub-team creates and edits files only inside its own paths. If you need
+something in another team's file, make the smallest additive edit and tell
+them.
 
 ```
 queryflow/
@@ -286,6 +308,8 @@ Notes on additions relative to the task brief (all additive, all auto-discovered
 `api/v1/settings.py` (be-foundation), `api/v1/mutations.py` and
 `api/v1/query_builder.py` (be-sql), `features/approvals/` (fe-shell). The asset
 download route `GET /assets/{id}/content` lives in `api/v1/images.py` (be-ai).
+The redesign later added `api/v1/overview.py` (the Home dashboard counts) with
+its tests in `tests/test_overview.py`.
 
 `schemas/` split: a team adds its own modules there (listed above). Nobody edits
 another team's schema module; shared base types come from `schemas/common.py`.
@@ -344,9 +368,10 @@ const Erd          = lazy(() => import("../features/erd"));
 ```
 
 - Each feature folder has `index.tsx` with a **default export** React component
-  that renders the whole page (inside the shell's content area). fe-shell commits
-  a working placeholder `index.tsx` in each of the seven feature folders; the
-  owning feature agent replaces it. No feature agent edits `router.tsx`.
+  that renders the whole page (inside the shell's content area). fe-shell
+  committed a working placeholder `index.tsx` in each of the seven feature
+  folders, and the owning feature team replaced it. Feature teams do not edit
+  `router.tsx`.
 - Each feature route is mounted with a trailing splat (`/studio/*`), so a feature
   may declare its own nested `<Routes>` relative to its mount point.
 
@@ -376,7 +401,9 @@ with `monaco-editor` bundled locally (`loader.config({ monaco })` plus Vite
 | `/connections`, `/settings` | fe-shell | `features/connections`, `features/settings` |
 
 All routes except `/login` and `/register` require authentication; the shell
-redirects to `/login` and back.
+redirects to `/login` and back. The paths kept their original names, but the
+sidebar labels changed in the redesign: `/image-to-sql` is "Diagram to tables",
+`/data` is "Tables", `/erd` is "Schema diagram" and `/import` is "Import a file".
 
 ### 8.2 Context hooks (fe-shell, `@/lib`)
 
@@ -432,8 +459,12 @@ const api: { get<T>(path, params?): Promise<T>; post<T>(path, body?): Promise<T>
 
 ### 8.3 Shared components (fe-shell, `@/components`)
 
-Feature agents import these; they do not re-implement them. All are named exports
-from `@/components` (barrel) and support dark mode.
+Feature pages import these instead of writing their own. All are named exports
+from `@/components` (barrel) and support dark mode. The list below is the
+original contract; the redesign added variants and new components (stat cards,
+sparklines, bar charts, status pills, avatars, a segmented control). The current
+props are documented in the "Design system" section of
+[`apps/web/README.md`](../apps/web/README.md).
 
 ```ts
 // Primitives
@@ -507,7 +538,7 @@ ApprovalModal({
 `formatBytes`, `qualifiedName(schema, table)`. `@/lib/csv`: `toCsv(columns, rows)`,
 `downloadText(filename, text, mime)`, `downloadBlob(filename, blob)`.
 
-Feature agents needing an API call that `endpoints.ts` lacks add a local
+A feature that needs an API call missing from `endpoints.ts` adds a local
 `api.ts` inside their feature folder using `api` from `@/lib/api`; they do not
 edit `lib/`.
 
@@ -535,8 +566,8 @@ Configuration is read once by `app.core.config.get_settings()` (pydantic-setting
   `server.psql()`), creates the three roles with locally generated passwords
   stored only under `QF_DATA_DIR`, derives the four URLs in memory, runs
   migrations and seeds. Idempotent on restart.
-- Ports: API 8000, Vite 5173 in normal use. Parallel agents use the unique port
-  and `QF_DATA_DIR` assigned in their task.
+- Ports: API 8000 and Vite 5173 in normal use. When several people run the app
+  on one machine, each picks a free port and their own `QF_DATA_DIR`.
 - Seeded accounts (local test values): `demo@queryflow.test` /
   `demo-password-123` (owner of "Demo Workspace") and `viewer@queryflow.test` /
   `viewer-password-123` (viewer in the same workspace). "Demo Workspace" has the
@@ -548,7 +579,7 @@ Configuration is read once by `app.core.config.get_settings()` (pydantic-setting
 
 - `audit.record_event` is called for: every execution outcome (success, denied,
   error, timeout), every approval request/decision/execution, every DDL preview
-  and execution, AI draft creation and model failure, image analysis, imports,
+  and execution, draft creation and failed calls to the query assistant service, image analysis, imports,
   auth events (register, login success/failure), membership and connection
   changes, schema refresh, table browse and export. Event types are enumerated in
   `API.md` section 4.5.
@@ -571,11 +602,13 @@ Configuration is read once by `app.core.config.get_settings()` (pydantic-setting
 - Run from `services/api` with the venv interpreter:
   `python -m pytest -q tests/test_<area>*.py`.
 - `tests/conftest.py` (be-foundation) forces embedded mode, a per-run
-  `QF_DATA_DIR` (from the environment; agents set a unique one), and provides
+  `QF_DATA_DIR` (from the environment, so parallel runs can use separate ones), and provides
   session-scoped fixtures documented in `API.md` section 4.9 (`client`,
   `owner_headers`, `viewer_headers`, `demo`, `db`, `make_user`).
-- Tests never call the real model unless `QF_LIVE_MODEL=1`; be-ai tests inject a
-  fake provider via `app.services.ai.set_provider_override`.
+- Tests never call the real query assistant service unless `RUN_LIVE=1` (or
+  `QF_LIVE_MODEL=1`) is set; be-ai tests inject a fake provider through
+  `app.services.ai.set_provider_override`.
 - Policy tests must include every item in plan 10.2 (mandatory negative cases).
-- Frontend: `npm run build` (type-check + bundle) must pass; features are verified
-  in a real browser against a running API.
+- Frontend: `npm run build` (type-check and bundle) and `npm test` must pass. We
+  check features by hand in a real browser against a running API; there is no
+  automated browser suite yet.

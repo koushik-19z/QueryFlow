@@ -1,43 +1,47 @@
-// One assistant turn of the Ask QueryFlow thread. The model output is a candidate only: every run goes
-// through the server's policy gate again, and data-changing drafts are routed to the approval path.
+// One answer in the Ask QueryFlow thread. A suggested query is only a suggestion: every run goes through the
+// server's safety checks again, and queries that change data are routed to the approval path.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BookOpen, Bookmark, Code2, HelpCircle, Play, RefreshCw, RotateCcw, Send, ShieldAlert, Sparkles } from "lucide-react";
-import { Badge, Button, CodeBlock, ErrorBanner, Input, ResultGrid, RiskBadge, SqlEditor, ValidationPanel, type SqlEditorMarker } from "@/components";
+import { Ban, BookOpen, Bookmark, Code2, FileSearch, HelpCircle, History, Play, RefreshCw, RotateCcw, Send, ShieldAlert } from "lucide-react";
+import { Badge, Button, cn, CodeBlock, ErrorBanner, Input, productVoice, ResultGrid, RiskBadge, SqlEditor, ValidationPanel, type SqlEditorMarker } from "@/components";
 import type { ApiError } from "@/lib/api/client";
 import { executeSql, explainSqlText, validateSql } from "@/lib/api/endpoints";
 import type { DraftValidation, ExecuteResult, PolicyResult, SchemaSnapshot, SqlDraft, SqlExplanation } from "@/lib/api/types";
+import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { openInStudio } from "@/lib/handoff";
 import { useDebouncedValue } from "@/lib/hooks";
 import { useWorkspace } from "@/lib/workspace";
 import { MutationPath } from "./MutationPath";
-import { ExplainMorePanel, IntentSummary, LearningSteps, ModelFooter, SaveQueryModal } from "./TurnParts";
+import { ExplainMorePanel, IntentSummary, LearningSteps, NamePill, SafetyLine, SaveQueryModal, TurnHeading } from "./TurnParts";
 
 export interface DraftTurnProps {
   draft: SqlDraft;
-  /** The newest turn: fully interactive by default and the one that answers clarifications. */
+  /** The newest turn: fully interactive by default and the one that answers follow-up questions. */
   latest: boolean;
   learningMode: boolean;
   snapshot?: SchemaSnapshot;
-  /** A draft request (send / regenerate) is in flight for this thread. */
+  /** A request (send / try again) is in flight for this thread. */
   busy: boolean;
   onReply(text: string): void;
   onRegenerate(draft: SqlDraft, feedback: string): void;
   onSqlChange(draftId: string, sql: string | null): void;
 }
 
-function Shell({ icon, tone, title, badges, children }: { icon: ReactNode; tone: string; title: string; badges?: ReactNode; children: ReactNode }) {
+function Shell({ icon, tone, title, subtitle, badges, children, muted = false }: { icon: ReactNode; tone: string; title: string; subtitle?: ReactNode; badges?: ReactNode; children: ReactNode; muted?: boolean }) {
   return (
-    <article className="rounded-lg border border-line bg-raised shadow-card">
-      <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-        <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full [&>svg]:h-3.5 [&>svg]:w-3.5 ${tone}`} aria-hidden="true">
+    <article className={cn("rounded-2xl shadow-card ring-1 ring-line/70", muted ? "bg-surface/80" : "bg-surface")} aria-label={title}>
+      <header className="flex flex-wrap items-start gap-3 px-5 pt-5">
+        <span className={cn("inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full [&>svg]:h-4 [&>svg]:w-4", tone)} aria-hidden="true">
           {icon}
         </span>
-        <h2 className="mr-auto text-sm font-semibold">{title}</h2>
-        {badges}
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-semibold leading-6">{title}</h2>
+          {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
+        </div>
+        {badges && <div className="flex flex-wrap items-center gap-1.5">{badges}</div>}
       </header>
-      <div className="space-y-3 px-4 py-3">{children}</div>
+      <div className="space-y-4 px-5 pb-5 pt-4">{children}</div>
     </article>
   );
 }
@@ -47,19 +51,23 @@ function LanguageBadge({ language }: { language: string }) {
   return <Badge tone="accent">{language === "bn" ? "বাংলা" : language}</Badge>;
 }
 
-function RegenerateBox({ draft, busy, onRegenerate, label = "Regenerate" }: { draft: SqlDraft; busy: boolean; onRegenerate: DraftTurnProps["onRegenerate"]; label?: string }) {
+function When({ draft }: { draft: SqlDraft }) {
+  return <span title={formatDateTime(draft.created_at)}>Answered {formatRelativeTime(draft.created_at)}</span>;
+}
+
+function TryAgainBox({ draft, busy, onRegenerate }: { draft: SqlDraft; busy: boolean; onRegenerate: DraftTurnProps["onRegenerate"] }) {
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
   if (!open) {
     return (
       <Button icon={<RefreshCw />} disabled={busy} onClick={() => setOpen(true)}>
-        {label}
+        Try again
       </Button>
     );
   }
   return (
     <form
-      className="flex w-full flex-wrap items-center gap-2 rounded-md border border-line bg-surface p-2"
+      className="flex w-full flex-wrap items-center gap-2 rounded-2xl bg-sunken/70 p-2 ring-1 ring-line/70"
       onSubmit={(e) => {
         e.preventDefault();
         if (busy) return;
@@ -71,7 +79,7 @@ function RegenerateBox({ draft, busy, onRegenerate, label = "Regenerate" }: { dr
       <Input
         autoFocus
         aria-label="What should be different? (optional)"
-        placeholder="What should be different? (optional), for example: also include the department name"
+        placeholder="What should be different? For example: also show the department name"
         className="min-w-[14rem] flex-1"
         maxLength={1000}
         value={feedback}
@@ -80,11 +88,11 @@ function RegenerateBox({ draft, busy, onRegenerate, label = "Regenerate" }: { dr
           if (e.key === "Escape") setOpen(false);
         }}
       />
-      <Button type="submit" variant="primary" icon={<RefreshCw />} disabled={busy}>
-        Regenerate
-      </Button>
       <Button variant="ghost" onClick={() => setOpen(false)}>
         Cancel
+      </Button>
+      <Button type="submit" variant="primary" icon={<RefreshCw />} disabled={busy}>
+        Try again
       </Button>
     </form>
   );
@@ -96,7 +104,7 @@ function parseMarkers(policy: PolicyResult | DraftValidation | null | undefined)
   for (const violation of policy.violations) {
     const line = Number((violation.detail as { line?: unknown })?.line);
     const column = Number((violation.detail as { column?: unknown })?.column);
-    if (Number.isFinite(line) && line >= 1) markers.push({ line, column: Number.isFinite(column) && column >= 1 ? column : 1, message: violation.message, severity: "error" });
+    if (Number.isFinite(line) && line >= 1) markers.push({ line, column: Number.isFinite(column) && column >= 1 ? column : 1, message: productVoice(violation.message), severity: "error" });
   }
   return markers;
 }
@@ -105,7 +113,7 @@ function editorHeight(sql: string): number {
   return Math.min(340, Math.max(96, sql.split("\n").length * 19 + 28));
 }
 
-// ---- ready draft ------------------------------------------------------------------------------------
+// ---- ready answer -----------------------------------------------------------------------------------
 
 function ReadyTurn({ draft, learningMode, snapshot, busy, onRegenerate, onSqlChange }: DraftTurnProps) {
   const original = draft.sql ?? "";
@@ -120,8 +128,8 @@ function ReadyTurn({ draft, learningMode, snapshot, busy, onRegenerate, onSqlCha
   const debouncedSql = useDebouncedValue(sql, 500);
   const edited = sql !== original;
   const blank = sql.trim() === "";
-  // Plan 7.5: the schema changed since this draft was generated. Its stored verdict describes the old
-  // schema, so the SQL is checked again against the current one and the user is told.
+  // The tables changed since this answer was written. Its stored check describes the old structure, so the
+  // SQL is checked again against the current one and the user is told.
   const schemaChanged = !!snapshot && snapshot.connection_id === connectionId && snapshot.version !== draft.schema_version;
   const recheck = edited || schemaChanged;
 
@@ -161,6 +169,7 @@ function ReadyTurn({ draft, learningMode, snapshot, busy, onRegenerate, onSqlCha
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["history", workspace.id] });
       void queryClient.invalidateQueries({ queryKey: ["audit-events", workspace.id] });
+      void queryClient.invalidateQueries({ queryKey: ["overview", workspace.id] });
     },
   });
 
@@ -184,132 +193,129 @@ function ReadyTurn({ draft, learningMode, snapshot, busy, onRegenerate, onSqlCha
 
   return (
     <Shell
-      icon={<Sparkles />}
-      tone="bg-accent-soft text-accent"
-      title={needsApproval ? "Draft change (needs approval)" : "Draft query"}
+      icon={needsApproval ? <ShieldAlert /> : <FileSearch />}
+      tone={needsApproval ? "bg-warning-soft text-warning" : "bg-accent-soft text-accent"}
+      title={needsApproval ? "Suggested change (needs approval)" : "Suggested query"}
+      subtitle={<When draft={draft} />}
       badges={
         <>
           <LanguageBadge language={draft.language} />
-          <Badge>PostgreSQL</Badge>
-          <RiskBadge risk={risk} />
+          {risk !== "low" && <RiskBadge risk={risk} />}
         </>
       }
     >
       <IntentSummary intent={draft.intent} assumptions={draft.assumptions} />
 
       {schemaChanged && snapshot && (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-fg">
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-warning-soft px-4 py-3 text-sm text-fg">
           <p className="min-w-0 flex-1">
-            <span className="font-medium">The schema changed since this draft was generated</span> (draft: schema v{draft.schema_version}, now: v{snapshot.version}). The SQL below has been checked again against
-            the current schema; regenerate it if tables or columns it should use were added or changed.
+            <span className="font-medium">Your tables changed since this answer was written.</span> The query below was checked again against the current tables. Try again if it
+            should use new or renamed columns.
           </p>
           <Button size="sm" icon={<RefreshCw />} disabled={busy} onClick={() => onRegenerate(draft, "")}>
-            Regenerate with the current schema
+            Try again with current tables
           </Button>
         </div>
       )}
 
       <div>
-        <div className="mb-1 flex flex-wrap items-center gap-2">
-          <h3 className="mr-auto text-xs font-semibold uppercase tracking-wide text-muted">Generated SQL (editable)</h3>
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <TurnHeading className="mb-0 mr-auto">Suggested SQL (you can edit it)</TurnHeading>
           {edited && (
             <>
-              <Badge tone="warning">Edited</Badge>
+              <Badge tone="warning" dot>
+                Edited
+              </Badge>
               <Button size="sm" variant="ghost" icon={<RotateCcw />} onClick={() => setSql(original)}>
-                Reset to draft
+                Undo my edits
               </Button>
             </>
           )}
         </div>
-        <div className="overflow-hidden rounded-md border border-line">
-          <SqlEditor value={sql} onChange={setSql} height={editorHeight(sql)} snapshot={snapshot} markers={markers} onRun={execute} ariaLabel="Generated SQL, editable" />
+        <div className="overflow-hidden rounded-xl ring-1 ring-line">
+          <SqlEditor value={sql} onChange={setSql} height={editorHeight(sql)} snapshot={snapshot} markers={markers} onRun={execute} ariaLabel="Suggested SQL, editable" />
         </div>
-        <p className="mt-1 text-2xs text-subtle">
-          Candidate written by the model. <span className="qf-kbd">Ctrl</span> + <span className="qf-kbd">Enter</span> runs it after the server has validated it.
+        <p className="mt-1.5 text-2xs text-subtle">
+          It runs only after the server checks it. <span className="qf-kbd">Ctrl</span> + <span className="qf-kbd">Enter</span> runs it.
         </p>
       </div>
 
       <div>
-        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">What it does</h3>
-        <p className="whitespace-pre-wrap break-words text-sm text-fg">{draft.explanation}</p>
-        {edited && <p className="mt-1 text-xs text-warning">You edited the SQL, so this explanation may no longer match. Use "Explain more" for the current text.</p>}
+        <TurnHeading>What it does</TurnHeading>
+        <p className="whitespace-pre-wrap break-words text-sm text-fg">{productVoice(draft.explanation)}</p>
+        {edited && <p className="mt-1 text-xs text-warning">You changed the SQL, so this may no longer match. Use "Explain more" for the current text.</p>}
       </div>
 
       {learningMode && <LearningSteps steps={draft.explanation_steps} />}
 
       {tables.length > 0 && (
-        <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-          Tables used:
-          {tables.map((table) => (
-            <span key={table} className="rounded border border-line bg-sunken px-1.5 py-0.5 font-mono text-2xs text-fg">
-              {table}
-            </span>
-          ))}
-        </p>
+        <div>
+          <TurnHeading>Tables used</TurnHeading>
+          <div className="flex flex-wrap gap-1.5">
+            {tables.map((table) => (
+              <NamePill key={table}>{table}</NamePill>
+            ))}
+          </div>
+        </div>
       )}
 
-      <ValidationPanel
+      <SafetyLine
         policy={policy}
-        loading={settling}
-        error={edited && debouncedSql === sql ? live.error : undefined}
-        compact={!learningMode && !denied}
-        title={edited ? "Server validation of your edit" : schemaChanged ? "Server validation against the current schema" : "Server validation"}
+        checking={settling}
+        error={recheck && debouncedSql === sql ? live.error : undefined}
+        defaultOpen={learningMode || denied}
+        detailsTitle={edited ? "Safety check of your edit" : schemaChanged ? "Safety check against the current tables" : "Safety check"}
       />
 
       {blank ? (
-        <p className="text-sm text-muted">The editor is empty. Reset to the draft or write a statement.</p>
+        <p className="text-sm text-muted">The editor is empty. Undo your edits or write a query.</p>
       ) : needsApproval ? (
         <MutationPath sql={sql} draftId={draft.draft_id} connectionId={connectionId} disabled={settling} />
       ) : denied ? (
-        <p role="alert" className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-fg">
+        <p role="alert" className="flex items-start gap-2 rounded-xl bg-danger-soft px-4 py-3 text-sm text-fg">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
-          The server does not allow this statement, so it cannot be run. Fix the issues above or reset to the draft.
+          The server doesn't allow this query, so it can't run. Fix what the details above point out, or undo your edits.
         </p>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        {!needsApproval && (
-          <Button
-            variant="primary"
-            icon={<Play />}
-            loading={run.isPending}
-            disabled={!runnable}
-            onClick={execute}
-            title={runnable ? "The server validates this exact text again, then runs it read-only" : settling ? "Waiting for server validation" : "Not runnable"}
-          >
-            Run
-          </Button>
-        )}
         <Button icon={<Code2 />} disabled={blank} onClick={() => openInStudio(navigate, { sql, title: draft.prompt.slice(0, 60), draftId: draft.draft_id, source: "ask" })}>
           Edit in SQL Studio
         </Button>
         <Button icon={<BookOpen />} loading={explain.isPending} disabled={blank} onClick={() => explain.mutate(sql)}>
           Explain more
         </Button>
-        <Button
-          icon={<Bookmark />}
-          disabled={blank || !can.edit}
-          title={can.edit ? "Save this SQL to the workspace" : "Saving queries needs the editor role"}
-          onClick={() => setSaveOpen(true)}
-        >
-          Save query
+        <Button icon={<Bookmark />} disabled={blank || !can.edit} title={can.edit ? "Save this query to the workspace" : "Saving queries needs the editor role"} onClick={() => setSaveOpen(true)}>
+          Save
         </Button>
-        <RegenerateBox draft={draft} busy={busy} onRegenerate={onRegenerate} />
+        <TryAgainBox draft={draft} busy={busy} onRegenerate={onRegenerate} />
+        {!needsApproval && (
+          <Button
+            variant="primary"
+            className="ml-auto"
+            icon={<Play />}
+            loading={run.isPending}
+            disabled={!runnable}
+            onClick={execute}
+          >
+            Run
+          </Button>
+        )}
       </div>
 
-      <ErrorBanner error={explain.error && explain.variables === sql ? explain.error : null} title="Could not explain this SQL" onRetry={() => explain.mutate(sql)} />
+      <ErrorBanner error={explain.error && explain.variables === sql ? explain.error : null} title="Couldn't explain this query" onRetry={() => explain.mutate(sql)} />
       {explanationCurrent && <ExplainMorePanel explanation={explanationCurrent} />}
 
       {runErrorCurrent && (
         <ErrorBanner
           error={runErrorCurrent}
-          title={runErrorCurrent.code === "POLICY_DENIED" ? "Denied by the server at run time" : "The query did not complete"}
+          title={runErrorCurrent.code === "POLICY_DENIED" ? "Blocked by the server when it tried to run" : "The query didn't finish"}
           onRetry={runErrorCurrent.code === "POLICY_DENIED" ? undefined : execute}
         />
       )}
       {(run.isPending || resultCurrent) && (
-        <section aria-label="Result preview">
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Result preview</h3>
+        <section aria-label="Results">
+          <TurnHeading>Results</TurnHeading>
           <ResultGrid
             columns={resultCurrent?.columns ?? []}
             rows={resultCurrent?.rows ?? []}
@@ -320,68 +326,76 @@ function ReadyTurn({ draft, learningMode, snapshot, busy, onRegenerate, onSqlCha
             loading={run.isPending}
             exportFileName="ask-queryflow-result"
             maxHeight={320}
-            emptyMessage="The query ran and returned no rows."
+            emptyMessage="The query ran and found no matching rows."
           />
         </section>
       )}
 
-      <ModelFooter draft={draft} />
-
-      <SaveQueryModal open={saveOpen} onClose={() => setSaveOpen(false)} sql={sql} defaultName={draft.prompt} description={draft.explanation} connectionId={connectionId} />
+      <SaveQueryModal open={saveOpen} onClose={() => setSaveOpen(false)} sql={sql} defaultName={draft.prompt} description={productVoice(draft.explanation)} connectionId={connectionId} />
     </Shell>
   );
 }
 
-// ---- collapsed older draft -----------------------------------------------------------------------------
+// ---- collapsed older answer -----------------------------------------------------------------------------
 
 function CollapsedReady({ draft, onOpen }: { draft: SqlDraft; onOpen(): void }) {
   return (
     <Shell
-      icon={<Sparkles />}
+      muted
+      icon={<History />}
       tone="bg-sunken text-muted"
-      title={draft.requires_approval ? "Earlier draft change" : "Earlier draft query"}
+      title={draft.requires_approval ? "Earlier suggested change" : "Earlier answer"}
+      subtitle={<When draft={draft} />}
       badges={
         <>
           <LanguageBadge language={draft.language} />
-          <RiskBadge risk={draft.risk} />
+          {draft.risk !== "low" && <RiskBadge risk={draft.risk} />}
         </>
       }
     >
+      <p className="whitespace-pre-wrap break-words text-sm text-fg">{productVoice(draft.explanation)}</p>
       <CodeBlock code={draft.sql ?? ""} language="sql" maxHeight={160} />
-      <p className="whitespace-pre-wrap break-words text-sm text-fg">{draft.explanation}</p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" icon={<Play />} onClick={onOpen}>
-          Work with this draft
+          Open this answer
         </Button>
-        <ModelFooter draft={draft} />
       </div>
     </Shell>
   );
 }
 
-// ---- clarification ----------------------------------------------------------------------------------------
+// ---- follow-up question ----------------------------------------------------------------------------------------
 
 function ClarificationTurn({ draft, latest, busy, onReply }: DraftTurnProps) {
   const [answer, setAnswer] = useState("");
   return (
-    <Shell icon={<HelpCircle />} tone="bg-info-soft text-info" title="I need one detail before writing SQL" badges={<LanguageBadge language={draft.language} />}>
-      <p className="whitespace-pre-wrap break-words text-sm font-medium text-fg">{draft.clarification_question ?? draft.explanation}</p>
+    <Shell icon={<HelpCircle />} tone="bg-info-soft text-info" title="One quick question first" subtitle={<When draft={draft} />} badges={<LanguageBadge language={draft.language} />}>
+      <p className="whitespace-pre-wrap break-words text-[15px] font-medium text-fg">{productVoice(draft.clarification_question ?? draft.explanation)}</p>
       {draft.assumptions.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted">
           {draft.assumptions.map((assumption, i) => (
-            <li key={i}>{assumption}</li>
+            <li key={i}>{productVoice(assumption)}</li>
           ))}
         </ul>
       )}
       {latest ? (
         <>
           {draft.clarification_options.length > 0 && (
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Suggested answers">
-              {draft.clarification_options.map((option) => (
-                <Button key={option} size="sm" disabled={busy} onClick={() => onReply(option)} className="h-auto min-h-7 whitespace-normal py-1 text-left">
-                  {option}
-                </Button>
-              ))}
+            <div>
+              <p className="mb-1.5 text-xs text-muted">Pick one, or type your own answer:</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Quick replies">
+                {draft.clarification_options.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onReply(option)}
+                    className="rounded-full bg-surface px-3.5 py-1.5 text-left text-sm text-fg ring-1 ring-line-strong transition-colors hover:bg-accent-soft hover:ring-brand/40 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {productVoice(option)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           <form
@@ -394,59 +408,46 @@ function ClarificationTurn({ draft, latest, busy, onReply }: DraftTurnProps) {
               setAnswer("");
             }}
           >
-            <Input
-              aria-label="Your answer"
-              placeholder="Type your answer…"
-              className="min-w-[14rem] flex-1"
-              maxLength={2000}
-              value={answer}
-              onChange={(e) => setAnswer(e.target.value)}
-            />
+            <Input aria-label="Your answer" placeholder="Type your answer…" className="min-w-[14rem] flex-1" maxLength={2000} value={answer} onChange={(e) => setAnswer(e.target.value)} />
             <Button type="submit" variant="primary" icon={<Send />} disabled={busy || answer.trim() === ""}>
               Answer
             </Button>
           </form>
-          <p className="text-2xs text-subtle">Your original request and any earlier draft stay in this conversation; the answer is sent as a follow-up.</p>
         </>
       ) : (
-        <p className="text-xs text-muted">Answered in the next message.</p>
+        <p className="text-xs text-muted">Answered below.</p>
       )}
-      <ModelFooter draft={draft} />
     </Shell>
   );
 }
 
-// ---- rejected / refused -------------------------------------------------------------------------------------
+// ---- could not answer / declined -------------------------------------------------------------------------------------
 
 function RejectedTurn({ draft, busy, onRegenerate }: DraftTurnProps) {
   return (
-    <Shell icon={<ShieldAlert />} tone="bg-danger-soft text-danger" title="The draft failed server validation" badges={<LanguageBadge language={draft.language} />}>
-      <p className="text-sm text-fg">
-        The model produced SQL that the policy gate rejected, even after one repair attempt. It is shown for reference only and cannot be run from here.
-      </p>
-      {draft.explanation && <p className="whitespace-pre-wrap break-words text-sm text-muted">{draft.explanation}</p>}
+    <Shell icon={<ShieldAlert />} tone="bg-danger-soft text-danger" title="No safe query for this request" subtitle={<When draft={draft} />} badges={<LanguageBadge language={draft.language} />}>
+      <p className="text-sm text-fg">The suggested query didn't pass the safety checks, even after a second attempt. It's shown below for reference and can't be run.</p>
+      {draft.explanation && <p className="whitespace-pre-wrap break-words text-sm text-muted">{productVoice(draft.explanation)}</p>}
       {draft.candidate_sql && (
         <div>
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Rejected candidate (not executable)</h3>
+          <TurnHeading>Suggested query (can't be run)</TurnHeading>
           <CodeBlock code={draft.candidate_sql} language="sql" maxHeight={220} />
         </div>
       )}
-      <ValidationPanel policy={draft.validation} title="Why it was rejected" />
+      <ValidationPanel policy={draft.validation} title="Why it was blocked" />
       <div className="flex flex-wrap items-center gap-2">
-        <RegenerateBox draft={draft} busy={busy} onRegenerate={onRegenerate} label="Try again" />
-        <span className="text-xs text-muted">Or rephrase the request below, naming the tables or columns you mean.</span>
+        <TryAgainBox draft={draft} busy={busy} onRegenerate={onRegenerate} />
+        <span className="text-xs text-muted">Or ask again below, naming the tables or columns you mean.</span>
       </div>
-      <ModelFooter draft={draft} />
     </Shell>
   );
 }
 
 function RefusedTurn({ draft }: DraftTurnProps) {
   return (
-    <Shell icon={<Ban />} tone="bg-danger-soft text-danger" title="This request is outside what QueryFlow will do" badges={<LanguageBadge language={draft.language} />}>
-      <p className="whitespace-pre-wrap break-words text-sm text-fg">{draft.explanation || "The request asks for something that policy does not allow."}</p>
-      <p className="text-xs text-muted">No SQL was produced and nothing was run. Ask a question about the data in the connected schema instead.</p>
-      <ModelFooter draft={draft} />
+    <Shell icon={<Ban />} tone="bg-danger-soft text-danger" title="This is outside what QueryFlow can do" subtitle={<When draft={draft} />} badges={<LanguageBadge language={draft.language} />}>
+      <p className="whitespace-pre-wrap break-words text-sm text-fg">{draft.explanation ? productVoice(draft.explanation) : "This request isn't allowed by the workspace's safety rules."}</p>
+      <p className="text-xs text-muted">Nothing was run. Try a question about the data in your tables instead.</p>
     </Shell>
   );
 }

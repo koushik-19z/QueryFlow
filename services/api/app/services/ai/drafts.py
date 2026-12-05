@@ -32,6 +32,7 @@ from app.services.ai import (
     prompts,
     text_model_id,
 )
+from app.services.ai.base import friendly_failure
 from app.services.audit import record_event
 from app.services.schema import get_snapshot
 from app.services.sql_policy import PolicyDecision, parse_one, validate_sql
@@ -224,7 +225,7 @@ def _fail(db: Session, ctx: ConnectionContext, exc: AppError, *, operation: str,
         record_event(
             db, workspace_id=ctx.workspace_id, actor_id=ctx.user.id, event_type=event_type, outcome="error",
             target_type="connection", target_id=ctx.connection.id,
-            summary=f"{operation} failed: {exc.code}",
+            summary=f"{operation} failed: {friendly_failure(exc.code)}",
             metadata={"error_code": exc.code, "provider": exc.details.get("provider"),
                       "attempts": exc.details.get("attempts"), "reason": exc.details.get("reason"),
                       **(metadata or {})},
@@ -262,7 +263,7 @@ def _generate(db: Session, user: User, ctx: ConnectionContext, *, prompt: str, r
     try:
         data = call(previous_candidate=previous_candidate, feedback=feedback, regenerate=regenerate)
     except AppError as exc:
-        _fail(db, ctx, exc, operation="AI draft", event_type="ai.draft.failed", metadata={"mode": mode})
+        _fail(db, ctx, exc, operation="Question answer", event_type="ai.draft.failed", metadata={"mode": mode})
         raise
 
     outcome = _Outcome(data, snapshot, mode, ctx.role)
@@ -304,10 +305,10 @@ def _generate(db: Session, user: User, ctx: ConnectionContext, *, prompt: str, r
         requires_approval = bool(decision.requires_approval)
         validation_status = "requires_approval" if decision.status == "requires_approval" else "passed"
         if repaired and first_rejected is not None and first_rejected.decision is not None:
-            assumptions.append("The first draft did not pass validation ("
-                               + first_rejected.decision.first_message()[:200] + ") and was corrected automatically.")
+            assumptions.append("The first try did not pass the safety checks ("
+                               + first_rejected.decision.first_message()[:200] + ") and was fixed automatically.")
         if not explanation:
-            explanation = "Candidate SQL drafted from your request. Review it before running."
+            explanation = "Suggested query for your question. Check it before running."
     elif status == "rejected" and decision is not None:
         candidate_sql = outcome.sql or None
         tables_used = list(decision.tables_used)
@@ -316,25 +317,26 @@ def _generate(db: Session, user: User, ctx: ConnectionContext, *, prompt: str, r
         steps = []
         reason = decision.first_message()
         if "MUTATION_NOT_ALLOWED_IN_READ_ONLY" in decision.violation_codes():
-            explanation = ("This request would change data, but the draft was made in read-only mode. Turn on change "
-                           "requests to draft it for approval. Nothing can be run from this draft.")
+            explanation = ("This request would change data, but you asked in read-only mode. "
+                           "Switch to \"Allow changes\" to prepare it for approval. "
+                           "Nothing can be run from this answer.")
         elif "ROLE_FORBIDDEN" in decision.violation_codes():
             explanation = ("Your role in this workspace cannot request data changes. Nothing can be run from this "
-                           "draft.")
+                           "answer.")
         else:
-            explanation = ("I could not produce SQL that passes QueryFlow's validation for this request: "
-                           f"{reason} Nothing can be run from this draft. Try rephrasing with the table and column "
-                           "names shown in the schema explorer.")
+            explanation = ("I could not write a query for this that passes QueryFlow's safety checks: "
+                           f"{reason} Nothing can be run from this answer. Try rephrasing with the table and column "
+                           "names shown under Tables.")
     elif status == "clarification_required":
         question = _text(data.get("clarification_question"), 600) or "Could you say more precisely what you need?"
         options = _strings(data.get("clarification_options"), max_items=4, limit=120)
         if not explanation:
-            explanation = "The request can be read in more than one way, so no SQL was drafted yet."
+            explanation = "Your question can be read in more than one way, so I need one detail first."
     else:  # refused
         steps = []
         if not explanation:
-            explanation = ("I can't help with that request. QueryFlow only drafts queries over the tables of the "
-                           "connected database, within its safety policy.")
+            explanation = ("I can't help with that request. QueryFlow only answers questions about the tables of the "
+                           "connected database, within its safety rules.")
 
     fallback_kind = decision.statement_type if decision is not None and decision.statement_type in INTENT_KINDS \
         else ("select" if status in ("ready", "clarification_required") else "other")
@@ -384,11 +386,11 @@ def _generate(db: Session, user: User, ctx: ConnectionContext, *, prompt: str, r
     ))
     db.flush()
     summaries = {
-        "ready": f"AI drafted a {decision.statement_type.upper() if decision else 'SQL'} candidate"
+        "ready": f"Suggested a {decision.statement_type.upper() if decision else 'SQL'} query for a question"
                  + (" that requires approval" if requires_approval else ""),
-        "clarification_required": "AI asked a clarifying question instead of guessing",
-        "rejected": "AI candidate failed validation and was not offered for execution",
-        "refused": "AI refused a request outside policy",
+        "clarification_required": "Asked a follow-up question instead of guessing",
+        "rejected": "Suggested query failed the safety checks and was not offered to run",
+        "refused": "Declined a request outside the safety rules",
     }
     record_event(
         db, workspace_id=ctx.workspace_id, actor_id=user.id, event_type="ai.draft.created",
@@ -511,7 +513,7 @@ def explain_sql(db: Session, user: User, body: ExplainSqlRequest) -> dict:
             response_schema=prompts.SQL_EXPLAIN_SCHEMA, model=text_model_id(provider), temperature=0.1,
         )
     except AppError as exc:
-        _fail(db, ctx, exc, operation="AI explanation", event_type="ai.explain",
+        _fail(db, ctx, exc, operation="Query explanation", event_type="ai.explain",
               metadata={"query_hash": decision.query_hash})
         raise
     data = result.data if isinstance(result.data, dict) else {}
@@ -542,7 +544,8 @@ def explain_sql(db: Session, user: User, body: ExplainSqlRequest) -> dict:
     }
     record_event(
         db, workspace_id=ctx.workspace_id, actor_id=user.id, event_type="ai.explain", target_type="connection",
-        target_id=ctx.connection.id, summary=f"AI explained a {decision.statement_type.upper()} statement",
+        target_id=ctx.connection.id, summary=f"Explained a {decision.statement_type.upper()} statement "
+        "in plain English",
         metadata={"statement_type": decision.statement_type, "policy_status": decision.status,
                   "query_hash": decision.query_hash, "tables": list(decision.tables_used), "language": body.language,
                   "provider": info["provider"], "model": info["model"], "prompt_version": info["prompt_version"],

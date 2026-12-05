@@ -1,12 +1,14 @@
 # Deploying QueryFlow
 
-QueryFlow is one container: FastAPI serves the API under `/api/v1` and the built
-web app at `/`. It needs PostgreSQL 16 and, for the AI features, a Gemini API key.
+QueryFlow runs as one container: FastAPI serves the API under `/api/v1` and the
+built web app at `/`. It needs PostgreSQL 16. Asking questions, plain-English
+explanations and reading diagrams also need a key for the query assistant
+service (Google Gemini API) in `MODEL_API_KEY`; everything else works without
+it.
 
-> **This is a prototype.** Deploy it for demonstrations with the seeded
-> University data. Do not point it at real data and do not treat a public
-> deployment as secure; the gaps are listed under
-> [Production readiness](#production-readiness).
+This is a prototype. Deploy it for demonstrations with the seeded University
+data only. Do not point it at real data and do not treat a public deployment as
+secure. We list the gaps under [Production readiness](#production-readiness).
 
 - [Verification status](#verification-status)
 - [The image](#the-image)
@@ -22,8 +24,8 @@ web app at `/`. It needs PostgreSQL 16 and, for the AI features, a Gemini API ke
 
 ## Verification status
 
-The development machine had no Docker and no git, so be clear about what was
-and was not run:
+We had no Docker and no git on the development machine. This table says
+exactly what we ran and what we did not:
 
 | Item | Status |
 |------|--------|
@@ -211,18 +213,20 @@ one managed PostgreSQL 16 instance, wired through managed mode.
 
 1. Push the repository to GitHub.
 2. Render dashboard: **New → Blueprint**, select the repository.
-3. Enter `MODEL_API_KEY` when asked (it is declared `sync: false`, so it lives
-   only in Render). Leave it empty to deploy without AI features, or change
-   `MODEL_PROVIDER` to `mock`.
+3. Enter `MODEL_API_KEY` (the query assistant key) when asked. It is declared
+   `sync: false`, so it lives only in Render. Leave it empty to deploy without
+   questions, explanations and diagram reading, or change `MODEL_PROVIDER` to
+   `mock` for fixed demo answers.
 4. Apply. The first start provisions the databases and roles and seeds the demo
    accounts.
 
 What the Blueprint sets: `APP_ENV=production`, a generated `APP_SECRET_KEY`,
 `QF_EMBEDDED_PG=0`, `QF_ADMIN_DATABASE_URL` from the database's
-`connectionString`, `QF_SEED_DEMO=1`, the model settings, and the health check
-path `/api/v1/health`. Render injects `PORT`.
+`connectionString`, `QF_SEED_DEMO=1`, the query assistant settings
+(`MODEL_PROVIDER`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`), `LOG_LEVEL`, and the
+health check path `/api/v1/health`. Render injects `PORT`.
 
-Assumptions that could not be checked from the development machine:
+We could not check these assumptions from the development machine:
 
 - **Privileges of Render's database user.** Managed mode needs CREATEDB and
   CREATEROLE. Render documents creating additional databases with
@@ -239,9 +243,9 @@ Assumptions that could not be checked from the development machine:
   stored picture is lost). Free databases are removed by Render after a limited
   period. Check Render's current terms; move to paid plans and add a disk at
   `/data` to keep data.
-- **Model latency.** Calls to the default model can take longer than a minute.
-  If the platform's request timeout is shorter, set `GEMINI_MODEL` to
-  `gemini-flash-lite-latest`.
+- **Response time of the query assistant service.** A call to the default
+  `gemini-flash-latest` can take longer than a minute. If the platform's request
+  timeout is shorter, set `GEMINI_MODEL` to `gemini-flash-lite-latest`.
 
 `QF_SEED_DEMO=1` creates accounts whose passwords are printed in the README.
 For anything but a throwaway demo set it to `0` **before the first deploy**
@@ -321,15 +325,15 @@ the web app; add them at the proxy.
 | Migrate only | `python -m app.cli migrate` |
 | Seed demo accounts | `python -m app.cli seed` |
 | Restore the University demo data | `python -m app.cli reset-university --yes` (drops and re-creates the four demo tables and everything in `sandbox`) |
-| Rotate the model key | Change `MODEL_API_KEY`, restart |
+| Rotate the query assistant key | Change `MODEL_API_KEY`, restart |
 | Rotate `APP_SECRET_KEY` | Change it, restart. All sessions end; in managed mode the reader and writer passwords change with it |
 | Backups | Not provided. Use the database host's backups for the platform database; the demo target can be re-created from `infra/sql` |
 | Upgrades | Deploy the new image; migrations run at startup. There is no downgrade automation |
 
 ## Production readiness
 
-The plan (section 11.2) lists the minimum before public users. Where the
-prototype stands:
+Section 11.2 of our plan lists the minimum before real users. This is where
+the prototype stands against it:
 
 | Area | Minimum readiness | State in this repository |
 |------|-------------------|--------------------------|
@@ -338,7 +342,7 @@ prototype stands:
 | Identity | Strong authentication; session expiry; MFA for admins | Email + password with bcrypt; JWT expiry (12 h default); a per-email login throttle. No MFA, no password reset, no email verification, no token revocation, open registration |
 | Authorization | Workspace, connection, table and operation checks on every request; access review | Workspace, connection and operation checks are enforced and tested. No per-table permissions inside a target; no access review tooling |
 | Reliability | Backups, tested restore, migrations, health checks, rate limits, incident runbook | Migrations, health checks and in-process rate limits exist. No backups, no restore test, no runbook, single process |
-| Observability | Structured logs, metrics, trace IDs, model latency, SQL outcomes, PII redaction | Structured logs with request ids, model latency and token counts; run outcomes in the database. No metrics endpoint, no tracing, no dashboards |
+| Observability | Structured logs, metrics, trace IDs, model latency, SQL outcomes, PII redaction | Structured logs with request ids, plus latency and token counts of query assistant calls; run outcomes in the database. No metrics endpoint, no tracing, no dashboards |
 | Data governance | Retention policy for prompts, SQL, images, previews, audit | Switches for prompts, SQL text and upload lifetime. Audit events and run history are kept indefinitely; no deletion or export tooling |
 | Security testing | Dependency scanning, secret scanning, threat model review, external test | A written threat model (docs/SECURITY.md) and a large policy test suite. No dependency or secret scanning in CI, no external review |
 
@@ -359,6 +363,6 @@ git push -u origin main
 ```
 
 `.gitignore` already excludes `.env`, local data directories, virtualenvs,
-`node_modules` and build output. The real model key exists only in `.env`; it
-was checked that no other file in the repository contains it. CI starts on the
-first push and needs no repository secrets.
+`node_modules` and build output. The real `MODEL_API_KEY` exists only in `.env`;
+we scanned the repository again during the documentation pass and no other file
+contains it. CI starts on the first push and needs no repository secrets.

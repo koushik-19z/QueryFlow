@@ -1,7 +1,7 @@
 [project]
 name = "queryflow-api"
 version = "0.1.0"
-description = "QueryFlow API: AI-assisted database workspace (FastAPI modular monolith)."
+description = "QueryFlow API: database workspace with checked, approved queries (FastAPI modular monolith)."
 requires-python = ">=3.11"
 
 [tool.ruff]

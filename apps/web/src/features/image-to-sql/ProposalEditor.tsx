@@ -4,7 +4,7 @@ import { memo } from "react";
 import { ArrowRight, CheckCheck, Plus, Trash2 } from "lucide-react";
 import { Badge, Button, Checkbox, cn, IconButton, Input, Select } from "@/components";
 import type { Cardinality, ProposalAttribute, ProposalBody, ProposalEntity, ProposalRelationship } from "@/lib/api/types";
-import { ConfidenceMeter } from "./parts";
+import { ConfidenceChip } from "./parts";
 import {
   addAttribute,
   BASE_TYPES,
@@ -82,7 +82,7 @@ function AttributeRow({ entityName, attribute, index, threshold, readOnly, inval
   const candidates = references.filter((option) => !(option.entity === entityName && option.attribute === attribute.name));
 
   return (
-    <li className={cn("flex flex-wrap items-center gap-1.5 px-3 py-2", low && "bg-warning-soft/60")}>
+    <li className={cn("flex flex-wrap items-center gap-1.5 px-4 py-2.5", low && "bg-warning-soft/60")}>
       {/* Sized by the pane, not the viewport: the controls wrap when the editor column is narrow. */}
       <div className="contents">
         <Input
@@ -180,13 +180,13 @@ function AttributeRow({ entityName, attribute, index, threshold, readOnly, inval
       </div>
       <div className="ml-auto flex h-8 items-center gap-2">
         <Checkbox
-          aria-label={`${label}: allow NULL`}
+          aria-label={`${label}: can be empty`}
           checked={attribute.nullable}
           disabled={readOnly || attribute.key === "primary"}
           onChange={(e) => onChange({ nullable: e.target.checked })}
-          label={<span className="text-2xs text-muted">NULL</span>}
+          label={<span className="text-2xs text-muted">Optional</span>}
         />
-        <ConfidenceMeter value={attribute.confidence} threshold={threshold} label={`${label}: confidence`} />
+        <ConfidenceChip compact value={attribute.confidence} threshold={threshold} subject={label} />
         {!readOnly && (
           <IconButton label={`Remove column ${attribute.name || index + 1} from ${entityName || "table"}`} size="sm" onClick={onRemove}>
             <Trash2 />
@@ -215,9 +215,9 @@ function EntityCard({ entity, index, threshold, readOnly, invalidName, invalidAt
   return (
     <section
       aria-label={`Table ${entity.name || index + 1}`}
-      className={cn("overflow-hidden rounded-lg border bg-surface shadow-card", entity.confidence < threshold ? "border-warning/60" : "border-line")}
+      className={cn("overflow-hidden rounded-2xl bg-surface shadow-card ring-1", entity.confidence < threshold ? "ring-warning/50" : "ring-line/70")}
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken/60 px-3 py-2">
+      <header className="flex flex-wrap items-center gap-2 border-b border-line/70 px-4 py-3">
         <span className="font-mono text-xs text-subtle">sandbox.</span>
         <Input
           aria-label={`Name of table ${index + 1}`}
@@ -229,16 +229,16 @@ function EntityCard({ entity, index, threshold, readOnly, invalidName, invalidAt
           spellCheck={false}
           onChange={(e) => onChange(renameEntity(body, index, e.target.value))}
         />
-        <ConfidenceMeter value={entity.confidence} threshold={threshold} label={`Table ${entity.name || index + 1}: confidence`} />
+        <ConfidenceChip value={entity.confidence} threshold={threshold} subject={`Table ${entity.name || index + 1}`} />
         {!hasPrimary && entity.attributes.length > 0 && (
-          <Badge tone="warning" title="Tables without a primary key are created, with a warning">
+          <Badge tone="warning" dot title="The table is still created, but rows can't be edited one by one without a primary key">
             No primary key
           </Badge>
         )}
         <span className="ml-auto flex items-center gap-1.5">
           {!readOnly && lowCount > 0 && (
-            <Button size="sm" icon={<CheckCheck />} onClick={() => onChange(confirmEntity(body, index))} title="I checked this table against the image; clear its low-confidence flags">
-              Mark reviewed ({lowCount})
+            <Button size="sm" icon={<CheckCheck />} onClick={() => onChange(confirmEntity(body, index))} title="I checked this table against the picture; clear its not-sure flags">
+              Looks right ({lowCount})
             </Button>
           )}
           {!readOnly && (
@@ -249,9 +249,9 @@ function EntityCard({ entity, index, threshold, readOnly, invalidName, invalidAt
         </span>
       </header>
       {entity.attributes.length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted">This table has no columns yet. A table needs at least one column.</p>
+        <p className="px-4 py-3 text-xs text-muted">This table has no columns yet. Add at least one.</p>
       ) : (
-        <ul className="divide-y divide-line">
+        <ul className="divide-y divide-line/70">
           {entity.attributes.map((attribute, attributeIndex) => (
             <AttributeRow
               key={attributeIndex}
@@ -270,7 +270,7 @@ function EntityCard({ entity, index, threshold, readOnly, invalidName, invalidAt
         </ul>
       )}
       {!readOnly && (
-        <div className="border-t border-line px-3 py-2">
+        <div className="border-t border-line/70 px-4 py-2">
           <Button size="sm" variant="ghost" icon={<Plus />} disabled={entity.attributes.length >= 60} onClick={() => onChange(addAttribute(body, index))}>
             Add column
           </Button>
@@ -344,7 +344,7 @@ function RelationshipRow({
   }
 
   return (
-    <li className={cn("flex flex-wrap items-center gap-1.5 px-3 py-2", low && "bg-warning-soft/60")}>
+    <li className={cn("flex flex-wrap items-center gap-1.5 px-4 py-2.5", low && "bg-warning-soft/60")}>
       <div className="contents">
         {side("from")}
         <Select
@@ -364,7 +364,7 @@ function RelationshipRow({
         {side("to")}
       </div>
       <div className="ml-auto flex items-center gap-2">
-        <ConfidenceMeter value={relationship.confidence} threshold={threshold} label={`${label}: confidence`} />
+        <ConfidenceChip compact value={relationship.confidence} threshold={threshold} subject={label} />
         {!readOnly && (
           <IconButton label={`Remove relationship ${index + 1}`} size="sm" onClick={onRemove}>
             <Trash2 />
@@ -394,7 +394,7 @@ export const ProposalEditor = memo(function ProposalEditor({ body, threshold, re
     <div className="space-y-5">
       <section aria-labelledby="qf-proposal-tables">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <h2 id="qf-proposal-tables" className="mr-auto text-sm font-semibold">
+          <h2 id="qf-proposal-tables" className="mr-auto text-base font-semibold">
             Tables <span className="font-normal text-muted">({body.entities.length})</span>
           </h2>
           {!readOnly && (
@@ -404,12 +404,12 @@ export const ProposalEditor = memo(function ProposalEditor({ body, threshold, re
           )}
         </div>
         {body.entities.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line-strong px-4 py-6 text-center text-sm text-muted">
-            No tables were found in this image.{!readOnly && " Add one by hand, or upload a clearer image."}
+          <p className="rounded-2xl border border-dashed border-line-strong bg-surface/60 px-4 py-6 text-center text-sm text-muted">
+            We didn't find any tables in this picture.{!readOnly && " Add one by hand, or try a clearer picture."}
           </p>
         ) : (
           <div className="space-y-3">
-            <p className="hidden text-2xs text-subtle sm:block">Columns: name · type · length · key · allow NULL · confidence. Rows highlighted in amber are below the confidence threshold; check them against the image.</p>
+            <p className="hidden text-xs text-muted sm:block">Each row is one column: name, type, length, key, whether it can be empty, and how sure we are. Rows in amber are ones we're not sure about, so check them against the picture.</p>
             {body.entities.map((entity, index) => (
               <EntityCard
                 key={index}
@@ -430,8 +430,8 @@ export const ProposalEditor = memo(function ProposalEditor({ body, threshold, re
 
       <section aria-labelledby="qf-proposal-relationships">
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <h2 id="qf-proposal-relationships" className="mr-auto text-sm font-semibold">
-            Relationships <span className="font-normal text-muted">({body.relationships.length})</span>
+          <h2 id="qf-proposal-relationships" className="mr-auto text-base font-semibold">
+            Links between tables <span className="font-normal text-muted">({body.relationships.length})</span>
           </h2>
           {!readOnly && (
             <Button
@@ -443,18 +443,18 @@ export const ProposalEditor = memo(function ProposalEditor({ body, threshold, re
                 if (relationship) onChange({ ...body, relationships: [...body.relationships, relationship] });
               }}
             >
-              Add relationship
+              Add link
             </Button>
           )}
         </div>
         {body.relationships.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-line-strong px-4 py-4 text-center text-sm text-muted">No relationships. Foreign keys set on columns above are still created.</p>
+          <p className="rounded-2xl border border-dashed border-line-strong bg-surface/60 px-4 py-4 text-center text-sm text-muted">No links between tables. Foreign keys set on columns above are still created.</p>
         ) : (
-          <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-card">
-            <p className="border-b border-line bg-sunken/60 px-3 py-1.5 text-2xs text-subtle">
-              For "1 : N" the first table is the referenced ("one") side. A relationship becomes a foreign key only when both columns are chosen.
+          <div className="overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-line/70">
+            <p className="border-b border-line/70 px-4 py-2.5 text-xs text-muted">
+              For "1 : N" the first table is the "one" side. A link becomes a foreign key only when both columns are chosen.
             </p>
-            <ul className="divide-y divide-line">
+            <ul className="divide-y divide-line/70">
               {body.relationships.map((relationship, index) => (
                 <RelationshipRow
                   key={index}

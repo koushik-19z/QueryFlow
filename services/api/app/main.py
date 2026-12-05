@@ -244,8 +244,8 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="QueryFlow API",
         version=APP_VERSION,
-        description="AI-assisted database workspace. The model proposes, the backend validates, "
-                    "the database enforces, the user approves.",
+        description="Database workspace. Suggested queries are checked by the server, "
+                    "the database enforces permissions, and people approve every change.",
         docs_url=f"{API_PREFIX}/docs",
         redoc_url=None,
         openapi_url=f"{API_PREFIX}/openapi.json",

@@ -111,8 +111,8 @@ export function Dropdown({ trigger, label, items, align = "left", header, trigge
         onClick={() => (open ? setOpen(false) : openAndFocus(Math.max(0, items.findIndex((i) => i.selected && !i.disabled))))}
         onKeyDown={onTriggerKeyDown}
         className={cn(
-          "inline-flex items-center gap-2 rounded-md text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-          triggerClassName ?? "h-9 border border-line-strong bg-surface px-3 text-fg shadow-sm hover:bg-sunken",
+          "inline-flex items-center gap-2 rounded-full text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+          triggerClassName ?? "h-10 border border-line-strong bg-surface px-4 font-medium text-fg shadow-soft hover:bg-sunken",
         )}
       >
         {trigger}
@@ -124,12 +124,12 @@ export function Dropdown({ trigger, label, items, align = "left", header, trigge
           aria-label={label}
           onKeyDown={onMenuKeyDown}
           className={cn(
-            "absolute z-30 mt-1 max-h-[70vh] min-w-[13rem] animate-pop-in overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-pop",
+            "absolute z-30 mt-2 max-h-[70vh] min-w-[13rem] animate-pop-in overflow-y-auto rounded-2xl border border-line/80 bg-raised p-1.5 shadow-pop",
             align === "right" ? "right-0" : "left-0",
             menuClassName,
           )}
         >
-          {header !== undefined && <div className="border-b border-line px-2.5 py-2 text-xs text-muted">{header}</div>}
+          {header !== undefined && <div className="mb-1 border-b border-line px-3 py-2.5 text-xs text-muted">{header}</div>}
           {items.map((item, index) => (
             <div key={item.id}>
               {item.separatorBefore && <div className="my-1 border-t border-line" role="separator" />}
@@ -148,8 +148,9 @@ export function Dropdown({ trigger, label, items, align = "left", header, trigge
                   item.onSelect?.();
                 }}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm outline-none transition-colors",
-                  "hover:bg-sunken focus:bg-sunken disabled:cursor-not-allowed disabled:opacity-50",
+                  "flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left text-sm outline-none transition-colors",
+                  // outline-none above, so focus gets its own clearly visible style: orange tint plus an inset orange ring.
+                  "hover:bg-sunken focus:bg-accent-soft focus:ring-2 focus:ring-inset focus:ring-accent disabled:cursor-not-allowed disabled:opacity-50",
                   item.danger ? "text-danger" : "text-fg",
                 )}
               >
@@ -162,7 +163,7 @@ export function Dropdown({ trigger, label, items, align = "left", header, trigge
                   <span className="block truncate">{item.label}</span>
                   {item.description !== undefined && <span className="block truncate text-xs text-muted">{item.description}</span>}
                 </span>
-                {item.selected && <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />}
+                {item.selected && <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />}
               </button>
             </div>
           ))}

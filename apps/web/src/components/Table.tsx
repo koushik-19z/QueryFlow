@@ -19,7 +19,7 @@ export function Table({ className, children, ...rest }: HTMLAttributes<HTMLTable
 
 export function THead({ className, children, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
-    <thead className={cn("border-b border-line bg-sunken/60 text-xs text-muted", className)} {...rest}>
+    <thead className={cn("border-b border-line text-2xs uppercase tracking-wide text-subtle", className)} {...rest}>
       {children}
     </thead>
   );
@@ -27,7 +27,7 @@ export function THead({ className, children, ...rest }: HTMLAttributes<HTMLTable
 
 export function TBody({ className, children, ...rest }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
-    <tbody className={cn("divide-y divide-line", className)} {...rest}>
+    <tbody className={cn("divide-y divide-line/70", className)} {...rest}>
       {children}
     </tbody>
   );
@@ -58,7 +58,7 @@ export function TR({ className, interactive, selected, onActivate, children, onC
           onActivate();
         }
       }}
-      className={cn(clickable && "cursor-pointer hover:bg-sunken/70 focus-visible:bg-sunken/70", selected && "bg-accent-soft/60", className)}
+      className={cn(clickable && "cursor-pointer transition-colors hover:bg-sunken/80 focus-visible:bg-sunken/80", selected && "bg-accent-soft/70", className)}
       {...rest}
     >
       {children}
@@ -68,7 +68,7 @@ export function TR({ className, interactive, selected, onActivate, children, onC
 
 export function TH({ className, children, ...rest }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
-    <th scope="col" className={cn("whitespace-nowrap px-3 py-2 font-medium", className)} {...rest}>
+    <th scope="col" className={cn("whitespace-nowrap px-4 py-3 font-semibold first:pl-5 last:pr-5", className)} {...rest}>
       {children}
     </th>
   );
@@ -76,7 +76,7 @@ export function TH({ className, children, ...rest }: ThHTMLAttributes<HTMLTableC
 
 export function TD({ className, children, ...rest }: TdHTMLAttributes<HTMLTableCellElement>) {
   return (
-    <td className={cn("px-3 py-2 align-middle", className)} {...rest}>
+    <td className={cn("px-4 py-3 align-middle first:pl-5 last:pr-5", className)} {...rest}>
       {children}
     </td>
   );
@@ -100,7 +100,7 @@ export function Pagination({ page, pageSize, total, onPageChange, noun = "items"
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-muted", className)}>
+    <div className={cn("flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs text-muted", className)}>
       <span>
         {total === 0 ? `No ${noun}` : `${formatNumber(from)}-${formatNumber(to)} of ${formatNumber(total)} ${noun}`}
       </span>

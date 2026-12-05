@@ -2,54 +2,113 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Design tokens: space-separated RGB channels so Tailwind alpha modifiers work. */
+/*
+ * Design tokens: space-separated RGB channels so Tailwind alpha modifiers work.
+ *
+ * Two oranges on purpose:
+ *   --qf-brand   vivid orange (#F2610D) for fills and graphics: primary buttons, bars, sparklines,
+ *                dots, the active-nav marker, focus rings.
+ *   --qf-accent  deeper orange (#C2410C) for TEXT and icons on light surfaces (links, "text-accent"),
+ *                so small orange text keeps WCAG AA contrast (5.2:1 on white, 4.7:1 on accent-soft).
+ */
 :root {
-  --qf-canvas: 246 247 249;
+  --qf-canvas: 242 242 240;
   --qf-surface: 255 255 255;
   --qf-raised: 255 255 255;
-  --qf-sunken: 241 243 246;
-  --qf-line: 226 229 235;
-  --qf-line-strong: 203 208 217;
-  --qf-fg: 23 27 38;
-  --qf-muted: 86 95 112;
-  --qf-subtle: 122 131 148;
-  --qf-accent: 79 70 229;
-  --qf-accent-hover: 67 56 202;
+  --qf-sunken: 246 246 244;
+  --qf-line: 236 236 233;
+  --qf-line-strong: 221 220 215;
+  --qf-fg: 17 17 17;
+  --qf-muted: 98 98 94;
+  --qf-subtle: 106 106 101;
+
+  --qf-brand: 242 97 13;
+  --qf-brand-hover: 224 84 10;
+  --qf-brand-fg: 255 255 255;
+  /* Orange fill that carries text (primary buttons, avatar initials, step numbers): white stays at 4.7:1. */
+  --qf-brand-solid: 204 72 10;
+  --qf-brand-solid-hover: 180 62 8;
+  /* Focus ring: the deeper orange keeps 3:1+ against both the gray canvas and white cards. */
+  --qf-focus: 194 65 12;
+  --qf-accent: 194 65 12;
+  --qf-accent-hover: 168 56 10;
   --qf-accent-fg: 255 255 255;
-  --qf-accent-soft: 238 240 255;
+  --qf-accent-soft: 255 241 232;
+  --qf-accent-tint: 253 225 207;
+
+  /* Near-black for dark buttons and the inverse tooltip. */
+  --qf-ink: 17 17 17;
+  --qf-ink-hover: 46 46 46;
+  --qf-ink-fg: 255 255 255;
+
+  /* The one warm "feature" card per dashboard (deep brown). */
+  --qf-feature: 58 36 24;
+  --qf-feature-2: 42 26 18;
+  --qf-feature-fg: 255 246 239;
+  --qf-feature-muted: 222 200 184;
+
+  /* Chart palette: orange = primary series, beige = secondary / "other". */
+  --qf-chart-1: 242 97 13;
+  --qf-chart-2: 232 225 215;
+  --qf-chart-3: 58 36 24;
+  --qf-chart-4: 251 176 120;
+
   --qf-success: 21 128 61;
-  --qf-success-soft: 225 245 232;
-  --qf-warning: 161 98 7;
-  --qf-warning-soft: 254 243 199;
-  --qf-danger: 190 36 36;
-  --qf-danger-soft: 254 228 228;
+  --qf-success-soft: 232 246 236;
+  --qf-warning: 180 83 9;
+  --qf-warning-soft: 254 243 226;
+  --qf-danger: 198 40 40;
+  --qf-danger-soft: 253 236 236;
   --qf-info: 3 105 161;
-  --qf-info-soft: 224 242 254;
+  --qf-info-soft: 230 243 251;
   color-scheme: light;
 }
 
 .dark {
-  --qf-canvas: 13 16 23;
-  --qf-surface: 21 25 34;
-  --qf-raised: 28 33 44;
-  --qf-sunken: 16 19 27;
-  --qf-line: 42 48 62;
-  --qf-line-strong: 62 70 88;
-  --qf-fg: 231 234 240;
-  --qf-muted: 160 168 184;
-  --qf-subtle: 121 130 148;
-  --qf-accent: 129 140 248;
-  --qf-accent-hover: 165 172 252;
-  --qf-accent-fg: 15 17 32;
-  --qf-accent-soft: 36 39 78;
+  --qf-canvas: 20 17 15;
+  --qf-surface: 30 26 23;
+  --qf-raised: 38 33 29;
+  --qf-sunken: 25 21 19;
+  --qf-line: 52 45 40;
+  --qf-line-strong: 76 66 58;
+  --qf-fg: 244 239 235;
+  --qf-muted: 190 179 170;
+  --qf-subtle: 154 142 133;
+
+  --qf-brand: 246 110 36;
+  --qf-brand-hover: 255 132 66;
+  --qf-brand-fg: 28 13 4;
+  --qf-brand-solid: 246 110 36;
+  --qf-brand-solid-hover: 255 132 66;
+  --qf-focus: 255 145 86;
+  --qf-accent: 255 145 86;
+  --qf-accent-hover: 255 170 122;
+  --qf-accent-fg: 28 13 4;
+  --qf-accent-soft: 60 36 22;
+  --qf-accent-tint: 84 48 26;
+
+  --qf-ink: 244 239 235;
+  --qf-ink-hover: 222 214 207;
+  --qf-ink-fg: 24 19 16;
+
+  --qf-feature: 64 38 22;
+  --qf-feature-2: 44 27 16;
+  --qf-feature-fg: 255 246 239;
+  --qf-feature-muted: 222 200 184;
+
+  --qf-chart-1: 246 110 36;
+  --qf-chart-2: 86 74 64;
+  --qf-chart-3: 255 196 150;
+  --qf-chart-4: 160 90 50;
+
   --qf-success: 74 222 128;
-  --qf-success-soft: 18 48 32;
-  --qf-warning: 250 204 21;
-  --qf-warning-soft: 58 44 10;
+  --qf-success-soft: 20 46 30;
+  --qf-warning: 251 191 36;
+  --qf-warning-soft: 58 42 12;
   --qf-danger: 248 113 113;
-  --qf-danger-soft: 66 22 26;
+  --qf-danger-soft: 66 24 24;
   --qf-info: 56 189 248;
-  --qf-info-soft: 12 44 66;
+  --qf-info-soft: 12 42 60;
   color-scheme: dark;
 }
 
@@ -64,10 +123,10 @@
     font-feature-settings: "cv11", "ss01";
   }
   ::selection {
-    background: rgb(var(--qf-accent) / 0.25);
+    background: rgb(var(--qf-brand) / 0.25);
   }
   *:focus-visible {
-    outline: 2px solid rgb(var(--qf-accent));
+    outline: 2px solid rgb(var(--qf-focus));
     outline-offset: 2px;
   }
   h1,
@@ -87,7 +146,7 @@
   }
   ::-webkit-scrollbar-thumb {
     background: rgb(var(--qf-line-strong));
-    border-radius: 8px;
+    border-radius: 999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
@@ -98,16 +157,25 @@
 
 @layer components {
   .qf-field {
-    @apply block w-full rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm text-fg shadow-sm transition-colors placeholder:text-subtle hover:border-subtle focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:cursor-not-allowed disabled:bg-sunken disabled:opacity-70;
+    @apply block w-full rounded-xl border border-line-strong bg-surface px-3.5 py-1.5 text-sm text-fg transition-colors placeholder:text-subtle hover:border-subtle focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15 disabled:cursor-not-allowed disabled:bg-sunken disabled:opacity-70;
   }
   .qf-field-invalid {
-    @apply border-danger focus:border-danger focus:ring-danger/30;
+    @apply border-danger focus:border-danger focus:ring-danger/20;
   }
   .qf-link {
     @apply font-medium text-accent underline-offset-2 hover:underline;
   }
   .qf-kbd {
-    @apply inline-flex items-center rounded border border-line-strong bg-sunken px-1.5 py-0.5 font-mono text-2xs text-muted;
+    @apply inline-flex items-center rounded-md border border-line bg-sunken px-1.5 py-0.5 font-sans text-2xs font-medium text-muted;
+  }
+  /* White rounded card used by Card / SectionCard / StatCard. */
+  .qf-card {
+    @apply rounded-2xl border border-line/70 bg-surface shadow-card;
+  }
+  /* The warm dark feature surface (StatCard variant="feature"). */
+  .qf-feature {
+    background: linear-gradient(160deg, rgb(var(--qf-feature)) 0%, rgb(var(--qf-feature-2)) 100%);
+    color: rgb(var(--qf-feature-fg));
   }
 }
 

@@ -109,7 +109,7 @@ export function ApprovalModal({
       title={title}
       size="lg"
       dismissable={!busy}
-      description="Review exactly what will happen. Nothing runs until this is confirmed, and the server re-validates before executing."
+      description="Check exactly what will change. Nothing happens until you confirm, and the server checks everything again right before it runs."
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
@@ -134,21 +134,21 @@ export function ApprovalModal({
       <div className="space-y-4">
         <ErrorBanner error={error} />
 
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-3">
-          <div>
+        <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+          <div className="rounded-xl bg-sunken px-3.5 py-3">
             <dt className="text-xs font-medium text-muted">Risk level</dt>
             <dd className="mt-1">
               <RiskBadge risk={risk} />
             </dd>
           </div>
-          <div>
-            <dt className="text-xs font-medium text-muted">Target objects</dt>
+          <div className="rounded-xl bg-sunken px-3.5 py-3">
+            <dt className="text-xs font-medium text-muted">Tables affected</dt>
             <dd className="mt-1 break-words font-mono text-xs text-fg">{targetObjects.length > 0 ? targetObjects.join(", ") : "-"}</dd>
           </div>
           {affectedRows !== undefined && (
-            <div>
-              <dt className="text-xs font-medium text-muted">Affected rows (estimate)</dt>
-              <dd className="mt-1 text-fg">{affectedRows === null ? "Unavailable" : formatNumber(affectedRows)}</dd>
+            <div className="rounded-xl bg-sunken px-3.5 py-3">
+              <dt className="text-xs font-medium text-muted">Rows affected (estimate)</dt>
+              <dd className="mt-1 text-base font-semibold tabular-nums text-fg">{affectedRows === null ? "Not known yet" : formatNumber(affectedRows)}</dd>
             </div>
           )}
         </dl>
@@ -163,13 +163,13 @@ export function ApprovalModal({
 
         {purpose && (
           <div>
-            <p className="text-xs font-medium text-muted">Stated purpose</p>
-            <p className="mt-1 whitespace-pre-wrap break-words rounded-md border border-line bg-sunken px-3 py-2 text-sm text-fg">{purpose}</p>
+            <p className="text-xs font-medium text-muted">Why it was requested</p>
+            <p className="mt-1 whitespace-pre-wrap break-words rounded-xl border border-line bg-sunken px-3.5 py-2.5 text-sm text-fg">{purpose}</p>
           </div>
         )}
 
         <div>
-          <p className="mb-1 text-xs font-medium text-muted">SQL to be executed</p>
+          <p className="mb-1 text-xs font-medium text-muted">SQL that will run</p>
           <CodeBlock code={sql} language="sql" maxHeight={220} />
         </div>
 
@@ -189,7 +189,7 @@ export function ApprovalModal({
               maxLength={REASON_MAX + 50}
               disabled={busy}
               invalid={reasonTooLong || (rejectAttempted && !reasonValid)}
-              placeholder={requireReason ? "Why is this change needed?" : "Optional note for the audit trail"}
+              placeholder={requireReason ? "Why is this change needed?" : "Optional note, saved with the decision"}
               data-autofocus={requireReason ? "" : undefined}
             />
             <p className={`mt-1 text-xs ${reasonTooLong || (rejectAttempted && !reasonValid) ? "text-danger" : "text-subtle"}`} role={rejectAttempted && !reasonValid ? "alert" : undefined}>
@@ -198,22 +198,22 @@ export function ApprovalModal({
                 : rejectAttempted && !reasonValid
                   ? `Enter a reason of at least ${REASON_MIN} characters to reject.`
                   : requireReason
-                    ? `${REASON_MIN}-${REASON_MAX} characters. Stored with the request and shown to the reviewer.`
-                    : "Recorded in the audit trail."}
+                    ? `${REASON_MIN}-${REASON_MAX} characters. Saved with the request and shown to the reviewer.`
+                    : "Saved in the activity log."}
             </p>
           </div>
         )}
 
         {phraseRequired && (
-          <div className="rounded-md border border-danger/30 bg-danger-soft px-3 py-3">
+          <div className="rounded-xl border border-danger/20 bg-danger-soft px-4 py-3">
             <div className="flex items-start gap-2">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <label htmlFor={confirmId} className="block text-sm font-medium text-fg">
-                  Typed confirmation required
+                  Type to confirm
                 </label>
                 <p id={phraseHintId} className="mt-0.5 text-xs text-muted">
-                  To confirm, type <span className="select-all rounded bg-surface px-1 py-0.5 font-mono font-semibold text-fg">{confirmationPhrase}</span>
+                  This change is hard to undo. To go ahead, type <span className="select-all rounded-md bg-surface px-1.5 py-0.5 font-mono font-semibold text-fg">{confirmationPhrase}</span>
                 </p>
                 <Input
                   id={confirmId}

@@ -16,9 +16,9 @@ export const CARDINALITIES: { value: Cardinality; label: string; short: string }
 export const SOURCE_TYPE_LABEL: Record<ImageSourceType, string> = {
   erd: "ER diagram",
   table_screenshot: "Table screenshot",
-  sql_task: "SQL task",
-  handwritten: "Handwritten notes",
-  unknown: "Unknown source",
+  sql_task: "Written SQL task",
+  handwritten: "Handwritten sketch",
+  unknown: "Not sure what it is",
 };
 
 export interface ParsedType {
@@ -42,6 +42,20 @@ export function buildType(base: string, args: string): string {
 export function percent(value: number): string {
   return `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`;
 }
+
+export type ConfidenceLevel = "high" | "medium" | "low";
+
+/** Values at or above this are "High". Between the review threshold and this: "Medium". Below the threshold: "Low". */
+export const HIGH_CONFIDENCE = 0.85;
+
+/** Turns a raw 0..1 score into the word shown to people ("How sure we are"). */
+export function confidenceLevel(value: number, threshold: number): ConfidenceLevel {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
+  if (clamped < threshold) return "low";
+  return clamped >= Math.max(HIGH_CONFIDENCE, threshold) ? "high" : "medium";
+}
+
+export const CONFIDENCE_LABEL: Record<ConfidenceLevel, string> = { high: "High", medium: "Medium", low: "Low" };
 
 function sameName(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -218,7 +232,7 @@ export function findIssues(body: ProposalBody): ProposalIssues {
   const messages: string[] = [];
   const entityNames = new Set<number>();
   const attributeNames = new Set<string>();
-  if (body.entities.length > 30) messages.push("A proposal can have at most 30 tables.");
+  if (body.entities.length > 30) messages.push("A design can have at most 30 tables.");
   const seen = new Map<string, number>();
   body.entities.forEach((entity, ei) => {
     const key = entity.name.trim().toLowerCase();
@@ -268,7 +282,7 @@ export function proposalToDiagram(body: ProposalBody, threshold: number): { tabl
       id,
       title: entity.name,
       schema: "sandbox",
-      note: percent(entity.confidence),
+      note: `How sure: ${CONFIDENCE_LABEL[confidenceLevel(entity.confidence, threshold)]}`,
       low: entity.confidence < threshold,
       columns: entity.attributes.map((a) => ({ name: a.name, type: a.type_hint, pk: a.key === "primary", fk: a.key === "foreign", nullable: a.nullable, unique: a.key === "unique", low: a.confidence < threshold })),
     };

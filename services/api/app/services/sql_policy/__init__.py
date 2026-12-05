@@ -43,6 +43,7 @@ from app.services.sql_policy.functions import (
 # SQLGlot logs a warning for every statement it falls back to parsing as a
 # Command; those statements are denied below, the log line is noise.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
+_log = logging.getLogger(__name__)
 
 DIALECT = "postgres"
 PolicyMode = Literal["read_only", "read_write", "ddl_sandbox"]
@@ -327,24 +328,31 @@ def _parse_statements(text: str) -> tuple[list[exp.Expression], PolicyViolation 
         info = (exc.errors or [{}])[0]
         line, column = info.get("line"), info.get("col")
         near = (info.get("highlight") or "").strip()
-        description = info.get("description") or "Invalid SQL"
+        # The parser's own description names internal classes; it goes to the debug log, not to people.
+        _log.debug("SQL parse error: %s", info.get("description"))
         where = f" near \"{near[:60]}\"" if near else ""
         position = f" (line {line}, column {column})" if line else ""
         return [], PolicyViolation(
-            "PARSE_ERROR", f"The SQL could not be parsed: {description}{where}{position}.",
+            "PARSE_ERROR",
+            f"QueryFlow couldn't read this SQL{where}{position}. Check for a typo, a missing word or a missing comma.",
             {"line": line, "column": column, "near": near[:120]},
         )
     except TokenError as exc:
+        _log.debug("SQL token error: %s", _clean(str(exc))[:200])
         return [], PolicyViolation(
-            "PARSE_ERROR", f"The SQL could not be read: {_clean(str(exc))[:200]}", {"line": None, "column": None}
+            "PARSE_ERROR",
+            "QueryFlow couldn't read this SQL. Check for an unclosed quote or a stray character.",
+            {"line": None, "column": None},
         )
     except RecursionError:
         return [], PolicyViolation(
             "PARSE_ERROR", "The SQL is nested too deeply to be analysed.", {"line": None, "column": None}
         )
     except (SqlglotError, ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+        _log.debug("SQL parse failure: %s", type(exc).__name__)
         return [], PolicyViolation(
-            "PARSE_ERROR", f"The SQL could not be parsed ({type(exc).__name__}).", {"line": None, "column": None}
+            "PARSE_ERROR", "QueryFlow couldn't read this SQL. Check it for typos and try again.",
+            {"line": None, "column": None},
         )
     statements = [t for t in trees if t is not None and not isinstance(t, exp.Semicolon)]
     return statements, None

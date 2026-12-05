@@ -51,7 +51,7 @@ def model_error(message: str, *, provider: str, attempts: int, reason: str | Non
 def model_timeout(timeout_s: float, *, provider: str, attempts: int) -> AppError:
     return AppError(
         "MODEL_TIMEOUT",
-        f"The AI model did not answer within {int(timeout_s)} seconds. Try again, or shorten the request.",
+        f"The query assistant did not answer within {int(timeout_s)} seconds. Try again, or ask a shorter question.",
         status_code=504, details={"provider": provider, "attempts": attempts, "timeout_s": timeout_s},
     )
 
@@ -59,6 +59,18 @@ def model_timeout(timeout_s: float, *, provider: str, attempts: int) -> AppError
 def model_not_configured(provider: str) -> AppError:
     return AppError(
         "MODEL_NOT_CONFIGURED",
-        "No AI model is configured on the server. Ask an administrator to set MODEL_API_KEY.",
+        "Plain-language questions are not set up on this server yet. Ask an administrator to turn them on.",
         status_code=503, details={"provider": provider},
     )
+
+
+_FRIENDLY_FAILURES = {
+    "MODEL_ERROR": "no usable answer",
+    "MODEL_TIMEOUT": "took too long",
+    "MODEL_NOT_CONFIGURED": "not set up on this server",
+}
+
+
+def friendly_failure(code: str) -> str:
+    """Plain words for an audit summary; the raw code stays in the event metadata."""
+    return _FRIENDLY_FAILURES.get(code, code)

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type DragEvent } from "react";
-import { FileSpreadsheet, UploadCloud } from "lucide-react";
+import { FileSpreadsheet, FileUp, UploadCloud } from "lucide-react";
 import { Button, cn, Spinner } from "@/components";
 import { ACCEPTED_EXTENSIONS } from "./model";
 
@@ -53,27 +53,35 @@ export function DropZone({ onFile, onReject, busy = false, busyLabel, disabled =
       onDrop={onDrop}
       aria-busy={busy || undefined}
       className={cn(
-        "flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-10 text-center transition-colors",
-        over ? "border-accent bg-accent-soft/50" : "border-line-strong bg-sunken/40",
+        "flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition-colors",
+        over ? "border-brand bg-accent-soft" : "border-line-strong bg-sunken/50",
         inactive && "opacity-70",
       )}
     >
       {busy ? (
         <>
           <Spinner size="lg" />
-          <p className="mt-3 text-sm font-medium text-fg" role="status">
-            Reading {busyLabel ?? "the file"}…
+          <p className="mt-3 text-sm font-semibold text-fg" role="status">
+            Reading {busyLabel ?? "your file"}…
           </p>
-          <p className="mt-1 text-xs text-muted">The file is parsed on the server. Nothing is written to the database in this step.</p>
+          <p className="mt-1 text-xs text-muted">We're looking at the columns. Nothing is saved in this step.</p>
         </>
       ) : (
         <>
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-surface text-accent shadow-card">
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-surface text-accent shadow-soft ring-1 ring-line">
             {over ? <FileSpreadsheet className="h-6 w-6" aria-hidden="true" /> : <UploadCloud className="h-6 w-6" aria-hidden="true" />}
           </span>
-          <p className="mt-3 text-sm font-medium text-fg">{over ? "Drop the file to read it" : "Drag a CSV or Excel file here"}</p>
-          <p id={hintId} className="mt-1 text-xs text-muted">
-            {ACCEPTED_EXTENSIONS.join(", ")} · up to {maxMb} MB{maxRows ? ` and ${maxRows.toLocaleString()} rows` : ""} · one file
+          <p className="mt-4 text-base font-semibold text-fg">{over ? "Drop it here" : "Drag a spreadsheet here"}</p>
+          <p className="mt-1 text-sm text-muted">or choose one from your computer</p>
+          <p id={hintId} className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs text-muted">
+            {ACCEPTED_EXTENSIONS.map((ext) => (
+              <span key={ext} className="rounded-full bg-surface px-2 py-0.5 font-medium text-fg ring-1 ring-line">
+                {ext}
+              </span>
+            ))}
+            <span>
+              up to {maxMb} MB{maxRows ? ` and ${maxRows.toLocaleString()} rows` : ""}, one file at a time
+            </span>
           </p>
           <label htmlFor={inputId} className="sr-only">
             Choose a file to import
@@ -92,8 +100,8 @@ export function DropZone({ onFile, onReject, busy = false, busyLabel, disabled =
               event.target.value = "";
             }}
           />
-          <Button className="mt-4" variant="primary" disabled={inactive} onClick={() => inputRef.current?.click()}>
-            Choose file
+          <Button className="mt-5" variant="primary" icon={<FileUp />} disabled={inactive} onClick={() => inputRef.current?.click()}>
+            Choose a file
           </Button>
         </>
       )}

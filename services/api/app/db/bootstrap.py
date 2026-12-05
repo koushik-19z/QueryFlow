@@ -206,6 +206,13 @@ def _get_server_with_recovery(pgserver, pg_dir, attempts: int = 8, delay_s: floa
             return pgserver.get_server(pg_dir)
         except subprocess.TimeoutExpired as exc:
             last = exc
+            # pgserver caches the half-started instance by path before it times out; a
+            # later get_server() would return that object with no postmaster info. Drop it
+            # so the next attempt builds a fresh handle and finds the recovering server.
+            instances = getattr(getattr(pgserver, "PostgresServer", None), "_instances", None)
+            if isinstance(instances, dict):
+                for key in [k for k in instances if Path(k).resolve() == Path(pg_dir).resolve()]:
+                    instances.pop(key, None)
             log.warning(
                 "embedded PostgreSQL is still starting (crash recovery after an unclean stop?); "
                 "retrying %s/%s",

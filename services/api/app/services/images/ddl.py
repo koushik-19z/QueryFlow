@@ -82,7 +82,7 @@ def generate(body: dict) -> dict:
         name = entity["name"]
         attributes = entity.get("attributes") or []
         if not attributes:
-            warnings.append(f"{name} has no attributes and was left out; add at least one column.")
+            warnings.append(f"{name} has no columns and was left out; add at least one column.")
             continue
         entities[name] = entity
 
@@ -118,8 +118,8 @@ def generate(body: dict) -> dict:
         source, target = relationship["from_entity"], relationship["to_entity"]
         label = f"{source} -> {target}"
         if cardinality == "many_to_many":
-            warnings.append(f"Relationship {label} is many-to-many; no junction table is invented. Add a linking "
-                            "entity with two foreign keys if you need one.")
+            warnings.append(f"{source} and {target} are linked many-to-many; no linking table is added for you. "
+                            "Add a table that links them if you need one.")
             continue
         if cardinality == "many_to_one":      # from = many (child), to = one (parent)
             child, parent = source, target
@@ -128,7 +128,7 @@ def generate(body: dict) -> dict:
             child, parent = target, source
             child_column, parent_column = relationship.get("to_attribute"), relationship.get("from_attribute")
         if child not in entities or parent not in entities:
-            warnings.append(f"Relationship {label} was skipped because one of its entities has no columns.")
+            warnings.append(f"The link {label} was skipped because one of its tables has no columns.")
             continue
         if not parent_column:
             key = primary_key(parent)
@@ -142,8 +142,8 @@ def generate(body: dict) -> dict:
                           if a.get("key") == "foreign" and not a.get("references")]
                 child_column = marked[0] if len(marked) == 1 else None
         if not child_column or not parent_column:
-            warnings.append(f"Relationship {label} was skipped: the linking columns could not be determined. "
-                            "Set the foreign key column and the column it references.")
+            warnings.append(f"The link {label} was skipped: we could not tell which columns connect the tables. "
+                            "Set the linking column and the column it points to.")
             continue
         wanted.append((child, child_column, parent, parent_column, f"relationship {label}"))
 
@@ -159,7 +159,7 @@ def generate(body: dict) -> dict:
             warnings.append(f"Foreign key from {origin} was skipped: {child} has no column {child_column}.")
             continue
         if parent not in entities:
-            warnings.append(f"Foreign key {child}.{child_column} was skipped: entity {parent} is not in the proposal.")
+            warnings.append(f"Foreign key {child}.{child_column} was skipped: table {parent} is not in this design.")
             continue
         if parent_attribute is None:
             warnings.append(f"Foreign key {child}.{child_column} was skipped: {parent} has no column {parent_column}.")
@@ -208,7 +208,7 @@ def generate(body: dict) -> dict:
         for attribute in entity["attributes"]:
             _, recognized = normalize_column_type(attribute["type_hint"])
             if not recognized:
-                warnings.append(f"{name}.{attribute['name']}: unsupported type; created as TEXT.")
+                warnings.append(f"{name}.{attribute['name']}: this column type isn't supported, so it will be text.")
             not_null = "" if attribute.get("nullable", True) and attribute.get("key") != "primary" else " NOT NULL"
             lines.append(f"  {ident(attribute['name'])} {sql_type(attribute['type_hint'])}{not_null}")
         key = primary_key(name)
@@ -253,7 +253,7 @@ def structural_violations(statements: list[dict]) -> list[PolicyViolation]:
         try:
             parsed = [p for p in parse(statement["sql"], read="postgres") if p is not None]
         except SqlglotError:
-            violations.append(PolicyViolation("PARSE_ERROR", f"Statement {index}: generated DDL could not be parsed.",
+            violations.append(PolicyViolation("PARSE_ERROR", f"The SQL for step {index} couldn't be prepared.",
                                               {"statement": index}))
             continue
         if len(parsed) != 1:
@@ -288,7 +288,7 @@ def build_preview(proposal_id: str, body: dict, snapshot: SchemaSnapshotOut,
     tables = generated["tables"]
     existing = {t.qualified_name for t in snapshot.tables() if t.schema_name == SANDBOX_SCHEMA}
     existing |= {f"{SANDBOX_SCHEMA}.{name}" for name in (names_in_use or set())}
-    reason = f"A table with this name already exists in {SANDBOX_SCHEMA}."
+    reason = "A table with this name already exists in Imported tables."
     conflicts = [{"table": t, "reason": reason} for t in tables if t in existing]
 
     extra = structural_violations(statements)
@@ -298,8 +298,8 @@ def build_preview(proposal_id: str, body: dict, snapshot: SchemaSnapshotOut,
         checks = list(decision.checks)
         violations = list(decision.violations) + extra
     else:
-        checks = [PolicyCheck("parse", False, "There is nothing to create: the proposal has no entities with columns.")]
-        violations = [PolicyViolation("EMPTY_STATEMENT", "The proposal has no entities with columns.")]
+        checks = [PolicyCheck("parse", False, "There is nothing to create: there are no tables with columns.")]
+        violations = [PolicyViolation("EMPTY_STATEMENT", "There are no tables with columns to create.")]
     validation = {
         "status": "failed" if violations else "passed",
         "checks": [{"name": c.name, "passed": c.passed, "message": c.message} for c in checks],
@@ -309,25 +309,25 @@ def build_preview(proposal_id: str, body: dict, snapshot: SchemaSnapshotOut,
 
     fk_count = len(generated["foreign_keys"])
     if not tables:
-        summary = "Nothing to create: the proposal has no entities with columns."
+        summary = "Nothing to create: there are no tables with columns."
     else:
         summary = f"Creates {_plural(len(tables), 'table')}"
         if fk_count:
-            summary += f" and {_plural(fk_count, 'foreign key')}"
-        summary += f" in schema {SANDBOX_SCHEMA}. No existing objects are changed."
+            summary += f" and {_plural(fk_count, 'link')} between them"
+        summary += " in the Imported tables area. Nothing that already exists is changed."
         if conflicts:
             summary += (f" {_plural(len(conflicts), 'table')} already exist{'s' if len(conflicts) == 1 else ''}, so "
-                        "this cannot run until the entities are renamed.")
+                        "this cannot run until those tables are renamed.")
 
-    risk_reasons = [f"New tables are created only in schema {SANDBOX_SCHEMA}; nothing in public is touched.",
-                    "Runs in one transaction: either every statement succeeds or nothing is created."]
+    risk_reasons = ["New tables are created only in the Imported tables area; your main tables are not touched.",
+                    "It all happens in one step: either every table is created or nothing is."]
     if conflicts or violations:
         risk = "high"
         risk_reasons = (["A table name is already taken."] if conflicts else []) + \
-                       (["The generated DDL did not pass validation."] if violations else [])
+                       (["The table definitions did not pass the safety checks."] if violations else [])
     elif generated["warnings"]:
         risk = "medium"
-        risk_reasons.append("Review the warnings: some parts of the proposal were skipped or inferred.")
+        risk_reasons.append("Review the warnings: some parts of the design were skipped or guessed.")
     else:
         risk = "low"
 

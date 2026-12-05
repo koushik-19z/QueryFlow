@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Database, Eye, KeyRound, Link2, RefreshCw, Search, Table2, X } from "lucide-react";
 import type { SchemaColumn, SchemaSnapshot, SchemaTable } from "@/lib/api/types";
-import { formatNumber, formatRelativeTime } from "@/lib/format";
+import { formatNumber, formatRelativeTime, tableGroupName } from "@/lib/format";
 import { sqlTableName } from "@/lib/schema";
 import { IconButton } from "./Button";
 import { ErrorBanner, SkeletonRows } from "./Feedback";
@@ -103,34 +103,34 @@ export function SchemaTree({
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col text-sm", className)}>
-      <div className="flex items-center gap-1.5 border-b border-line px-2 py-2">
+      <div className="flex items-center gap-1.5 border-b border-line px-2.5 py-2.5">
         {searchable ? (
           <div className="relative min-w-0 flex-1">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" aria-hidden="true" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" aria-hidden="true" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search tables and columns"
               aria-label="Search tables and columns"
-              className="qf-field h-8 pl-7 pr-7 text-xs [&::-webkit-search-cancel-button]:hidden"
+              className="qf-field h-9 rounded-full pl-8 pr-8 text-xs [&::-webkit-search-cancel-button]:hidden"
             />
             {query && (
               <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery("")}
-                className="absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-subtle hover:text-fg"
+                className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-subtle hover:bg-sunken hover:text-fg"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
         ) : (
-          <span className="flex-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Schema</span>
+          <span className="flex-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted">Tables</span>
         )}
         {onRefresh && (
-          <IconButton label={refreshing ? "Refreshing schema…" : "Refresh schema from the database"} size="sm" disabled={refreshing} onClick={onRefresh}>
+          <IconButton label={refreshing ? "Refreshing the table list…" : "Refresh the table list from the database"} size="sm" disabled={refreshing} onClick={onRefresh}>
             <RefreshCw className={cn(refreshing && "animate-spin")} aria-hidden="true" />
           </IconButton>
         )}
@@ -138,15 +138,15 @@ export function SchemaTree({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1.5">
         {error ? (
-          <ErrorBanner error={error} title="Could not load the schema" onRetry={onRefresh} className="m-1" />
+          <ErrorBanner error={error} title="Could not load your tables" onRetry={onRefresh} className="m-1" />
         ) : loading && !snapshot ? (
           <SkeletonRows rows={6} className="p-2" />
         ) : !snapshot ? (
-          <p className="px-2 py-3 text-xs text-muted">Select a connection to see its schema.</p>
+          <p className="px-2 py-3 text-xs text-muted">Pick a database in the top bar to see its tables.</p>
         ) : (
           <>
             {needle && matchCount === 0 && <p className="px-2 py-3 text-xs text-muted">No tables or columns match "{query.trim()}".</p>}
-            <ul role="tree" aria-label="Database schema" className="space-y-0.5">
+            <ul role="tree" aria-label="Your tables" className="space-y-0.5">
               {filtered.map((ns) => {
                 const open = needle ? true : !collapsedSchemas.has(ns.name);
                 if (needle && ns.tables.length === 0) return null;
@@ -155,18 +155,18 @@ export function SchemaTree({
                     <button
                       type="button"
                       onClick={() => toggleSchema(ns.name)}
-                      className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs font-semibold text-muted hover:bg-sunken hover:text-fg"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-muted hover:bg-sunken hover:text-fg"
                     >
                       {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                       <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{ns.name}</span>
+                      <span className="truncate" title={ns.name}>{tableGroupName(ns.name)}</span>
                       <span className="ml-auto font-normal text-subtle">{ns.tables.length}</span>
                     </button>
                     {open && (
                       <ul role="group" className="ml-2 border-l border-line pl-1">
                         {ns.tables.length === 0 && (
                           <li className="px-2 py-1 text-xs text-subtle">
-                            {ns.name === "sandbox" ? "No tables yet. Approved imports and image proposals create tables here." : "No tables."}
+                            {ns.name === "sandbox" ? "No tables yet. Approved imports and diagrams create tables here." : "No tables."}
                           </li>
                         )}
                         {ns.tables.map(({ table, columns, forced }) => {
@@ -174,7 +174,7 @@ export function SchemaTree({
                           const isSelected = selected === table.qualified_name;
                           return (
                             <li key={table.qualified_name} role="treeitem" aria-expanded={expanded} aria-selected={isSelected}>
-                              <div className={cn("group flex items-center rounded", isSelected ? "bg-accent-soft text-fg" : "hover:bg-sunken")}>
+                              <div className={cn("group flex items-center rounded-lg", isSelected ? "bg-accent-soft text-fg ring-1 ring-accent/15" : "hover:bg-sunken")}>
                                 <button
                                   type="button"
                                   aria-label={`${expanded ? "Collapse" : "Expand"} columns of ${table.name}`}
@@ -202,7 +202,7 @@ export function SchemaTree({
                                   {table.kind === "view" ? (
                                     <Eye className="h-3.5 w-3.5 shrink-0 text-info" aria-hidden="true" />
                                   ) : (
-                                    <Table2 className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+                                    <Table2 className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
                                   )}
                                   <span className="truncate font-medium">{table.name}</span>
                                   {table.row_estimate !== null && table.row_estimate >= 0 && (
@@ -228,7 +228,7 @@ export function SchemaTree({
                                               onInsertText(column.name);
                                             }
                                           }}
-                                          className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-xs hover:bg-sunken"
+                                          className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-sunken"
                                         >
                                           <span className="inline-flex w-3.5 shrink-0 justify-center">
                                             {column.is_primary_key ? (
@@ -266,8 +266,8 @@ export function SchemaTree({
       </div>
 
       {snapshot && (
-        <div className="border-t border-line px-2.5 py-1.5 text-2xs text-subtle" title={`Snapshot ${snapshot.hash}`}>
-          v{snapshot.version} · {formatNumber(snapshot.table_count)} tables · {formatNumber(snapshot.column_count)} columns · synced {formatRelativeTime(snapshot.captured_at)}
+        <div className="border-t border-line px-3 py-2 text-2xs text-subtle" title={`Structure version ${snapshot.version}`}>
+          {formatNumber(snapshot.table_count)} tables · {formatNumber(snapshot.column_count)} columns · updated {formatRelativeTime(snapshot.captured_at)}
         </div>
       )}
     </div>

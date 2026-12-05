@@ -77,14 +77,14 @@ export function CodeBlock({ code, language = "text", copyable = true, maxHeight,
   }
 
   return (
-    <div className={cn("group relative rounded-md border border-line bg-sunken", className)}>
+    <div className={cn("group relative rounded-xl border border-line bg-sunken", className)}>
       {copyable && (
         <button
           type="button"
           onClick={() => void onCopy()}
           aria-label={copied ? "Copied" : "Copy to clipboard"}
           title={copied ? "Copied" : "Copy"}
-          className="absolute right-1.5 top-1.5 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface text-muted opacity-70 shadow-sm transition-opacity hover:text-fg focus:opacity-100 group-hover:opacity-100"
+          className="absolute right-2 top-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-surface text-muted opacity-70 shadow-soft transition-opacity hover:text-fg focus:opacity-100 group-hover:opacity-100"
         >
           {copied ? <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
         </button>
@@ -93,7 +93,7 @@ export function CodeBlock({ code, language = "text", copyable = true, maxHeight,
         tabIndex={0}
         style={maxHeight ? { maxHeight } : undefined}
         className={cn(
-          "overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed text-fg",
+          "overflow-auto px-3.5 py-3 font-mono text-xs leading-relaxed text-fg",
           copyable && "pr-11",
           shouldWrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}

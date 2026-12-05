@@ -60,7 +60,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 function FullPageMessage({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-full min-h-[320px] items-center justify-center p-6">
-      <div className="w-full max-w-md rounded-lg border border-line bg-surface p-6 text-center shadow-card">{children}</div>
+      <div className="qf-card w-full max-w-md p-7 text-center">{children}</div>
     </div>
   );
 }
@@ -87,8 +87,8 @@ function NoWorkspace({ onCreated }: { onCreated(workspace: Workspace): void }) {
 
   return (
     <FullPageMessage>
-      <h1 className="text-lg">Create a workspace</h1>
-      <p className="mt-1 text-muted">Your account does not belong to a workspace yet. Create one to start; it gets the University (demo) connection automatically.</p>
+      <h1 className="text-2xl font-semibold tracking-tight">Create a workspace</h1>
+      <p className="mt-1.5 text-sm text-muted">A workspace is where your team's databases, questions and approvals live. Create one to get started; it comes with the University sample database.</p>
       <form onSubmit={submit} className="mt-4 space-y-3 text-left">
         <label className="block text-xs font-medium text-muted" htmlFor="qf-new-workspace">
           Workspace name
@@ -106,7 +106,7 @@ function NoWorkspace({ onCreated }: { onCreated(workspace: Workspace): void }) {
           <button
             type="submit"
             disabled={busy || !name.trim()}
-            className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            className="rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-soft transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60"
           >
             {busy ? "Creating…" : "Create workspace"}
           </button>
@@ -209,13 +209,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (workspacesQuery.error) {
       return (
         <FullPageMessage>
-          <h1 className="text-lg">Could not load workspaces</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Could not load your workspaces</h1>
           <p role="alert" className="mt-1 text-muted">
             {errorMessage(workspacesQuery.error)}
           </p>
           <button
             type="button"
-            className="mt-4 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg hover:bg-accent-hover"
+            className="mt-5 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg shadow-soft transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-60"
             onClick={() => void workspacesQuery.refetch()}
           >
             Try again

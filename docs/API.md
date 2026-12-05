@@ -1,7 +1,16 @@
 # QueryFlow API contract (v1)
 
-Binding contract between backend and frontend, and between backend service
-packages. Architecture and ownership: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+This is the contract the backend and the frontend both follow, and the one the
+backend service packages use with each other. If a route, field or type here
+disagrees with the code, one of them is wrong and we fix it in the same change.
+For how the pieces fit together and who owns which files, see
+[`ARCHITECTURE.md`](./ARCHITECTURE.md).
+
+Some route paths, field names and error codes contain `ai` or `model` (for
+example `/ai/sql-drafts` or `MODEL_NOT_CONFIGURED`). These are internal names
+for the parts that use the external query assistant service. They stay as they
+are for compatibility; the web app shows plain wording for the related errors
+instead of these codes.
 
 Contents
 
@@ -167,6 +176,7 @@ Route table (module = file under `services/api/app/api/v1/`):
 | POST | `/proposals/{proposal_id}/ddl-preview` | member | proposals.py | be-ai |
 | POST | `/proposals/{proposal_id}/approve` | admin+ | proposals.py | be-ai |
 | POST | `/proposals/{proposal_id}/reject` | editor+ | proposals.py | be-ai |
+| GET | `/overview` | member | overview.py | fe-shell (restyle) |
 
 Type names used below (`User`, `PolicyResult`, ...) are defined exactly in
 section 7; that section is the field-level source of truth for response shapes.
@@ -392,7 +402,7 @@ Never returns secrets, URLs or key fragments.
   "limits": {"sql_statement_timeout_ms": 5000, "sql_lock_timeout_ms": 2000, "sql_max_rows": 200, "sql_max_result_bytes": 2000000, "sql_max_query_chars": 20000,
              "upload_max_mb": 10, "upload_max_pixels": 40000000, "upload_allowed_types": ["image/png", "image/jpeg", "image/webp", "image/gif"],
              "table_page_size_max": 200, "export_max_rows": 5000, "import_max_rows": 5000, "import_max_mb": 5, "ai_rate_limit_per_min": 30},
-  "model": {"provider": "gemini", "text_model": "gemini-flash-latest", "vision_model": "gemini-flash-latest", "fallback_model": "gemini-flash-lite-latest", "configured": true, "prompt_version": "sql-draft/v1"},
+  "model": {"provider": "gemini", "text_model": "gemini-flash-latest", "vision_model": "gemini-flash-latest", "fallback_model": "gemini-flash-lite-latest", "configured": true, "prompt_version": "sql-draft/v2"},
   "retention": {"store_sql_text": true, "store_prompts": true, "store_result_rows": false, "upload_retention_days": 30},
   "security": {"read_only_default": true, "mutation_approval_required": true, "ddl_target_schema": "sandbox", "allowed_schemas": ["public", "sandbox"], "arbitrary_hosts_allowed": false, "supported_dialects": ["postgres"]}
 }
@@ -1005,7 +1015,7 @@ Response `201` (`SqlDraft`):
   "tables_used": ["public.students", "public.departments"],
   "risk": "low", "requires_approval": false,
   "validation": {"status": "passed", "checks": [{"name": "parse", "passed": true, "message": "Parsed as PostgreSQL."}], "violations": []},
-  "model": {"provider": "gemini", "model": "gemini-flash-latest", "prompt_version": "sql-draft/v1", "latency_ms": 1840, "input_tokens": 612, "output_tokens": 231, "attempts": 1},
+  "model": {"provider": "gemini", "model": "gemini-flash-latest", "prompt_version": "sql-draft/v2", "latency_ms": 1840, "input_tokens": 612, "output_tokens": 231, "attempts": 1},
   "schema_version": 1, "created_at": "2026-12-05T10:15:58Z"
 }
 ```
@@ -1066,7 +1076,7 @@ Response `200` (`SqlExplanation`):
   "changes_data": false,
   "warnings": [],
   "policy": {"...": "PolicyResult for the SQL (mode read_write)"},
-  "model": {"provider": "gemini", "model": "gemini-flash-latest", "prompt_version": "sql-explain/v1", "latency_ms": 1320, "input_tokens": 540, "output_tokens": 160, "attempts": 1}
+  "model": {"provider": "gemini", "model": "gemini-flash-latest", "prompt_version": "sql-explain/v2", "latency_ms": 1320, "input_tokens": 540, "output_tokens": 160, "attempts": 1}
 }
 ```
 The SQL is parsed and validated first; `tables_used` and `policy` come from the
@@ -1244,6 +1254,32 @@ Response `Proposal` (`review_state: "rejected"`). `409 INVALID_STATE` if not
 
 ---
 
+### 3.15 Home overview (dashboard counts)
+
+#### GET /overview
+Query: `workspace_id` (required), `days` (1..90, default 7), `tz_offset_minutes`
+(-840..840, default 0; minutes EAST of UTC used to cut calendar days, so UTC+6
+is `360`; browsers send `-new Date().getTimezoneOffset()`). Any member, viewer
+included. Counts only the caller's OWN activity in that workspace (the scope of
+`GET /history` with `actor=me`); never returns SQL text, prompts or rows.
+Non-members get `404 NOT_FOUND`. The window is the last `days` local calendar
+days including today; `previous_*` covers the `days` days before it.
+```json
+{"workspace_id": "…", "days": 7, "tz_offset_minutes": 360,
+ "from": "2026-11-28T18:00:00Z", "to": "2026-12-05T10:20:00Z",
+ "runs": {"total": 5, "succeeded": 3, "failed": 1, "denied": 1, "other": 0, "rows_returned": 19, "avg_duration_ms": 2},
+ "previous_runs": {"total": 0, "succeeded": 0, "failed": 0, "denied": 0, "other": 0, "rows_returned": 0, "avg_duration_ms": null},
+ "by_day": [{"date": "2026-11-29", "total": 0, "succeeded": 0, "failed": 0, "denied": 0, "other": 0}, "… one entry per day, oldest first"],
+ "by_source": {"studio": 5},
+ "tables_browsed": 0, "previous_tables_browsed": 0,
+ "getting_started": {"asked_question": false, "analyzed_image": false, "browsed_table": false, "ran_studio_query": true}}
+```
+- `other` = `timeout` + `rolled_back` + `unknown` runs. `rows_returned` sums `row_count` of succeeded runs.
+- `tables_browsed` counts successful `table.browsed` audit events (pages of rows opened).
+- `getting_started`: `asked_question` = any run with source `ask` or an `ai.draft.created` event;
+  `analyzed_image` = an `image.analyzed` event; `browsed_table` = a `table.browsed` event;
+  `ran_studio_query` = any run with source `studio`. All-time, caller only, this workspace.
+- `422 VALIDATION_ERROR` for out-of-range `days` / `tz_offset_minutes` or a missing `workspace_id`.
 ## 4. Shared Python interfaces
 
 Everything here is importable exactly as written. Owners must not change
@@ -1575,7 +1611,7 @@ class ModelProvider(Protocol):
 def get_provider() -> ModelProvider: ...                 # from MODEL_PROVIDER ("gemini"); honours the override
 def set_provider_override(provider: ModelProvider | None) -> None: ...   # tests inject a fake; None restores
 def model_configured() -> bool: ...                      # used by /health/ready and /settings (be-foundation imports lazily)
-PROMPT_VERSIONS: dict[str, str] = {"sql_draft": "sql-draft/v1", "sql_explain": "sql-explain/v1", "image_schema": "image-schema/v1"}
+PROMPT_VERSIONS: dict[str, str] = {"sql_draft": "sql-draft/v2", "sql_explain": "sql-explain/v2", "image_schema": "image-schema/v1"}
 ```
 Gemini adapter: `POST {GEMINI_API_BASE}/models/{model}:generateContent`, header
 `x-goog-api-key: <MODEL_API_KEY>`, body with `systemInstruction`, `contents`
@@ -1588,7 +1624,7 @@ Because be-foundation's `/health/ready` and `/settings` need model facts without
 depending on be-ai code at import time, they compute `configured` as
 `bool(settings.model_api_key)` and read prompt versions lazily
 (`importlib.import_module("app.services.ai")` inside the handler, falling back to
-`"sql-draft/v1"` if the package is not importable).
+`"sql-draft/v2"` if the package is not importable).
 
 ### 4.9 Test fixtures (`services/api/tests/conftest.py`, be-foundation)
 

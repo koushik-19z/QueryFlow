@@ -165,11 +165,11 @@ def test_foreign_keys_that_cannot_work_are_skipped_with_warnings():
     assert [s["kind"] for s in generated["statements"]] == ["create_table"] * 4       # no FK survived
     assert "a.code is not a single-column primary key or unique column" in warnings
     assert "its type varchar(10) does not match a.id (integer)" in warnings
-    assert "entity ghost is not in the proposal" in warnings and "a has no column nope" in warnings
+    assert "table ghost is not in this design" in warnings and "a has no column nope" in warnings
     assert "b.loose is marked as a foreign key but does not say which column it references" in warnings
-    assert "many-to-many; no junction table is invented" in warnings
-    assert "Relationship c -> nokey was skipped" in warnings
-    assert "empty has no attributes and was left out" in warnings and "nokey has no primary key" in warnings
+    assert "linked many-to-many; no linking table is added for you" in warnings
+    assert "The link c -> nokey was skipped" in warnings
+    assert "empty has no columns and was left out" in warnings and "nokey has no primary key" in warnings
     assert "  PRIMARY KEY (k1, k2)" in generated["statements"][2]["sql"]              # composite key
     assert validate_ddl([s["sql"] for s in generated["statements"]], university_snapshot(), "admin").status == "passed"
 
@@ -282,8 +282,8 @@ def test_ddl_preview_shape_summary_and_stability(demo_client, viewer_client, moc
                             "validation", "conflicts", "warnings", "executable", "confirmation_phrase", "risk",
                             "risk_reasons", "ddl_hash", "generated_at"}
     assert preview["tables"] == [f"sandbox.student_{tag}", f"sandbox.course_{tag}", f"sandbox.enrollment_{tag}"]
-    assert preview["summary"] == ("Creates 3 tables and 2 foreign keys in schema sandbox. "
-                                  "No existing objects are changed.")
+    assert preview["summary"] == ("Creates 3 tables and 2 links between them in the Imported tables area. "
+                                  "Nothing that already exists is changed.")
     assert preview["validation"]["status"] == "passed" and preview["validation"]["violations"] == []
     assert preview["conflicts"] == [] and preview["executable"] is True and preview["risk"] == "low"
     assert preview["confirmation_phrase"] == "create 3 tables in sandbox"
@@ -389,7 +389,7 @@ def test_existing_table_is_a_conflict_in_preview_and_approve(demo_client, mock_p
     preview = preview_of(demo_client, second["id"])
     assert preview["executable"] is False and preview["risk"] == "high"
     assert {c["table"] for c in preview["conflicts"]} == set(preview["tables"])
-    assert preview["conflicts"][0]["reason"] == "A table with this name already exists in sandbox."
+    assert preview["conflicts"][0]["reason"] == "A table with this name already exists in Imported tables."
     response = approve(demo_client, second["id"], preview)
     assert response.status_code == 409 and response.json()["error"]["code"] == "TABLE_ALREADY_EXISTS"
     assert set(response.json()["error"]["details"]["tables"]) == set(preview["tables"])

@@ -69,8 +69,8 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
   }
 
   return (
-    <div className="flex min-w-0 flex-1 items-end">
-      <div role="tablist" aria-label="Editor tabs" className="flex min-w-0 items-end overflow-x-auto overflow-y-hidden">
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div role="tablist" aria-label="Editor tabs" className="flex min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden rounded-full bg-sunken p-1 ring-1 ring-line/70 [scrollbar-width:none]">
         {tabs.map((tab, index) => {
           const selected = tab.id === activeId;
           const dirty = tab.savedQueryId !== undefined && tab.savedSql !== undefined && tab.savedSql !== tab.sql;
@@ -78,8 +78,8 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
             <div
               key={tab.id}
               className={cn(
-                "group relative flex h-9 shrink-0 items-center border-r border-line text-sm",
-                selected ? "bg-surface text-fg" : "bg-transparent text-muted hover:bg-surface/60 hover:text-fg",
+                "group relative flex h-8 shrink-0 items-center rounded-full text-sm transition-colors",
+                selected ? "bg-surface font-medium text-fg shadow-soft" : "text-muted hover:bg-surface/70 hover:text-fg",
               )}
               onAuxClick={(event) => {
                 if (event.button === 1) {
@@ -88,7 +88,6 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
                 }
               }}
             >
-              {selected && <span className="absolute inset-x-0 top-0 h-0.5 bg-accent" aria-hidden="true" />}
               {editingId === tab.id ? (
                 <input
                   ref={inputRef}
@@ -109,7 +108,7 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
                     }
                     e.stopPropagation();
                   }}
-                  className="qf-field mx-1.5 h-6 w-36 px-1.5 py-0 text-xs"
+                  className="qf-field mx-1 h-7 w-36 rounded-full px-2.5 py-0 text-xs"
                 />
               ) : (
                 <button
@@ -122,18 +121,18 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
                   aria-selected={selected}
                   aria-controls="studio-editor-panel"
                   tabIndex={selected ? 0 : -1}
-                  title={`${tab.title}${dirty ? " (unsaved changes)" : ""} - double-click or F2 to rename`}
+                  title={`${tab.title}${dirty ? " (unsaved changes)" : ""}. Double-click or press F2 to rename.`}
                   onClick={() => onSelect(tab.id)}
                   onDoubleClick={() => startRename(tab)}
                   onKeyDown={(e) => onTabKeyDown(e, tab, index)}
-                  className="flex h-full max-w-[13rem] items-center gap-1.5 pl-3 pr-1 outline-offset-[-2px]"
+                  className="flex h-full max-w-[13rem] items-center gap-1.5 rounded-full pl-3.5 pr-1"
                 >
-                  {tab.savedQueryId && <Bookmark className="h-3 w-3 shrink-0 text-subtle" aria-hidden="true" />}
+                  {tab.savedQueryId && <Bookmark className={cn("h-3 w-3 shrink-0", selected ? "text-accent" : "text-subtle")} aria-hidden="true" />}
                   <span className="truncate">{tab.title}</span>
                   {busyIds.has(tab.id) ? (
-                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" aria-label="Running" />
+                    <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" role="img" aria-label="Running" />
                   ) : dirty ? (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" aria-label="Unsaved changes" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warning" role="img" aria-label="Unsaved changes" />
                   ) : null}
                 </button>
               )}
@@ -144,7 +143,7 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
                 tabIndex={selected ? 0 : -1}
                 onClick={() => onClose(tab.id)}
                 className={cn(
-                  "mr-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-subtle hover:bg-sunken hover:text-fg",
+                  "mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-subtle hover:bg-sunken hover:text-fg",
                   selected ? "opacity-100" : "opacity-0 focus:opacity-100 group-hover:opacity-100",
                 )}
               >
@@ -157,10 +156,10 @@ export function EditorTabs({ tabs, activeId, canAdd, busyIds, onSelect, onAdd, o
       <button
         type="button"
         aria-label="New tab"
-        title={canAdd ? "New tab" : "Tab limit reached; close a tab first"}
+        title={canAdd ? "New tab" : "You have the most tabs allowed. Close one first."}
         disabled={!canAdd}
         onClick={onAdd}
-        className="ml-1 inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md text-muted hover:bg-sunken hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-fg shadow-soft hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Plus className="h-4 w-4" aria-hidden="true" />
       </button>

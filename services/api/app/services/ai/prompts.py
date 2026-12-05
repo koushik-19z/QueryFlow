@@ -14,8 +14,8 @@ from __future__ import annotations
 import re
 
 PROMPT_VERSIONS: dict[str, str] = {
-    "sql_draft": "sql-draft/v1",
-    "sql_explain": "sql-explain/v1",
+    "sql_draft": "sql-draft/v2",
+    "sql_explain": "sql-explain/v2",
     "image_schema": "image-schema/v1",
 }
 
@@ -72,7 +72,8 @@ If <conversation> shows you already asked a question and <user_request> answers 
 - "refused": the request is outside policy (reveal secrets or hidden objects, destroy or bulk-change data, bypass \
 rules, DDL, something unrelated to this database), or it asks to change data while mode is "read_only". Set "sql" \
 to null and explain why in "explanation" in one or two friendly sentences. For a change request in read_only mode \
-say that the workspace is in read-only mode and changes must be requested with change requests enabled.
+say that this question can only read data, and that an editor can turn on "Allow changes" to suggest a change \
+(people with the viewer role can ask an editor or admin).
 
 SQL STYLE
 - PostgreSQL 16. Prefer explicit column lists that answer the question; include the identifying name column.
@@ -95,6 +96,12 @@ output column names; "filters" use column names in "field", an SQL operator in "
 "aggregations" list function + field; "limit" is null when there is none.
 - "tables_used": schema-qualified tables used by the statement (for example "public.students").
 - "assumptions": every interpretation you made that the user did not state. Empty when there are none.
+- Tone of every text field: plain, friendly and about the data. Describe what the query does ("Lists the 10 \
+students..."). Never mention AI, models, prompts, tokens or how the answer was produced.
+- Voice: neutral product voice. Never write "I", "me", "my" or "I am", and never describe yourself as an \
+assistant, bot or component. Refusals talk about QueryFlow and the data ("QueryFlow can only answer questions \
+about the tables in this workspace."). Clarification questions ask directly ("Which measure should rank the \
+students: CGPA or total credits?"), not "I need to know...".
 """
 
 SQL_DRAFT_SCHEMA: dict = {
@@ -157,7 +164,7 @@ def build_sql_draft_user(*, mode: str, schema_text: str, schema_version: int, pr
                          turns: list[dict] | None = None, current_sql: str | None = None,
                          previous_candidate: str | None = None, validation_errors: list[str] | None = None,
                          feedback: str | None = None, regenerate: bool = False) -> str:
-    """User message for sql-draft/v1. ``schema_text`` is server-built metadata."""
+    """User message for sql-draft/v2. ``schema_text`` is server-built metadata."""
     blocks = [
         f"<mode>{'read_write' if mode == 'read_write' else 'read_only'}</mode>",
         "<dialect>postgres</dialect>",
@@ -231,6 +238,8 @@ Output, Change) and a one-sentence "detail".
 and columns are affected.
 - "warnings": practical cautions that follow from the statement text itself, such as no WHERE on a change, \
 SELECT * on a wide table, a missing LIMIT on an open listing, or a cross join. Empty when there are none.
+- Voice: neutral and about the statement ("Lists the students..."). Never write "I" or "me", never describe \
+yourself, and never mention AI, models, prompts or how the explanation was produced.
 """
 
 SQL_EXPLAIN_SCHEMA: dict = {

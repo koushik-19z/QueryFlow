@@ -352,7 +352,7 @@ def test_instruction_like_text_is_reported_not_obeyed(demo_client, mock_provider
     assert entity["attributes"][0]["name"] == "id_grant_all_on_all_tables_to_public"
     assert entity["attributes"][0]["type_hint"] == "text"                  # unknown type hint -> text + warning
     assert INSTRUCTION_WARNING in hostile["warnings"]
-    assert any("not supported; using text" in w for w in hostile["warnings"])
+    assert any("isn't supported, so it will be text" in w for w in hostile["warnings"])
 
 
 def test_empty_extraction_is_a_valid_proposal_with_a_warning(demo_client, use_provider):
@@ -362,7 +362,7 @@ def test_empty_extraction_is_a_valid_proposal_with_a_warning(demo_client, use_pr
     assert response.status_code == 201
     body = response.json()["proposal"]["proposal"]
     assert body["entities"] == [] and body["source_type"] == "unknown"
-    assert body["warnings"] == ["No tables or entities were detected in the image."]
+    assert body["warnings"] == ["No tables were found in the picture."]
 
 
 # --------------------------------------------------------------------------- #
@@ -406,8 +406,8 @@ def test_normalize_model_output_repairs_and_reports():
     assert body["relationships"] == [{"from_entity": "customer", "to_entity": "order_entity", "from_attribute": None,
                                       "to_attribute": None, "cardinality": "one_to_many", "confidence": 0.7}]
     assert body["source_type"] == "unknown" and body["warnings"].count("blurry corner") == 1
-    assert any("type hint 'json' is not supported" in w for w in body["warnings"])
-    assert any("unknown entity Ghost" in w for w in body["warnings"])
+    assert any("column type 'json' isn't supported" in w for w in body["warnings"])
+    assert any("unknown table, Ghost," in w for w in body["warnings"])
     assert confidence_summary(body)["low_confidence_count"] >= 2
 
 

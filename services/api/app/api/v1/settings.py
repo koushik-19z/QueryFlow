@@ -11,7 +11,7 @@ from app.models import User
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-_DEFAULT_PROMPT_VERSION = "sql-draft/v1"
+_DEFAULT_PROMPT_VERSION = "sql-draft/v2"
 
 
 def _prompt_version() -> str:

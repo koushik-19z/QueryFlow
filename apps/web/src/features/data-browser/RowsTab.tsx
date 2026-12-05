@@ -12,7 +12,7 @@ import { openInStudio } from "@/lib/handoff";
 import { useDebouncedValue, useSettings } from "@/lib/hooks";
 import { FilterBuilder, FilterChips, type FilterColumn } from "./FilterBuilder";
 import { CellValue } from "./shared";
-import { MAX_FILTERS } from "./values";
+import { kindOfType, MAX_FILTERS, typeWord } from "./values";
 
 const PAGE_SIZE_KEY = "qf.data-browser.pageSize";
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -116,9 +116,9 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
       downloadBlob(`${table}.csv`, blob);
       if (headers.get("X-QueryFlow-Truncated") === "true") {
         const cap = settings.data?.limits.export_max_rows;
-        toast.info(`Export downloaded, cut at the server limit${typeof cap === "number" ? ` of ${formatNumber(cap)} rows` : ""}. Add filters to export the rest.`);
+        toast.info(`Downloaded the first ${typeof cap === "number" ? formatNumber(cap) : "allowed number of"} rows. Add filters to download the rest.`);
       } else {
-        toast.success("Export downloaded.");
+        toast.success(`Downloaded ${table}.csv.`);
       }
     },
     onError: (error) => toast.error(error),
@@ -155,45 +155,56 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
   return (
     <div className="space-y-3">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-[12rem] flex-1 sm:max-w-xs">
           <label htmlFor={searchId} className="sr-only">
-            Search text columns
+            Search this table
           </label>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
-            <Input id={searchId} type="search" value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="Search text columns…" className="pl-8" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
+            <Input
+              id={searchId}
+              type="search"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Search this table…"
+              title="Looks for the text in every text column"
+              className="rounded-full bg-surface pl-10"
+            />
           </div>
         </div>
-        <Button icon={<Filter />} aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}>
-          Filter{filters.length > 0 ? ` (${filters.length})` : ""}
+        <Button icon={<Filter />} aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)} className={filters.length > 0 ? "border-brand/40" : undefined}>
+          Filters{filters.length > 0 ? ` · ${filters.length}` : ""}
         </Button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {refetching && <Spinner size="sm" label="Updating…" />}
           <label htmlFor={pageSizeId} className="text-xs text-muted">
             Rows per page
           </label>
-          <Select id={pageSizeId} wrapperClassName="w-20" value={effectivePageSize} onChange={(e) => changePageSize(Number(e.target.value))}>
+          <Select id={pageSizeId} wrapperClassName="w-20" className="rounded-full" value={effectivePageSize} onChange={(e) => changePageSize(Number(e.target.value))}>
             {pageSizes.map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
           </Select>
-          <IconButton label="Reload rows" onClick={() => void query.refetch()} disabled={query.isFetching}>
+          <IconButton label="Reload rows" variant="circle" onClick={() => void query.refetch()} disabled={query.isFetching}>
             <RefreshCw className={cn(query.isFetching && "animate-spin")} aria-hidden="true" />
           </IconButton>
-          <Button icon={<Download />} loading={exportCsv.isPending} onClick={() => exportCsv.mutate()} title="Download every row that matches the current search, filters and sort as CSV">
-            Export CSV
+          <Button icon={<Download />} loading={exportCsv.isPending} onClick={() => exportCsv.mutate()}>
+            Export
           </Button>
         </div>
       </div>
 
       {filterOpen && (
-        <div className="rounded-md border border-line bg-sunken/60 p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <p className="text-xs text-muted">Filters are combined with AND. Values are sent as bound parameters and cast to the column type by the server.</p>
-            <IconButton size="sm" label="Close filter builder" onClick={() => setFilterOpen(false)}>
+        <div className="qf-card p-4">
+          <div className="mb-3 flex items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-fg">Add a filter</p>
+              <p className="text-xs text-muted">Show only rows that match. When you add more than one, rows must match all of them.</p>
+            </div>
+            <IconButton size="sm" variant="circle" label="Close filters" onClick={() => setFilterOpen(false)}>
               <X aria-hidden="true" />
             </IconButton>
           </div>
@@ -222,24 +233,25 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
       />
 
       {/* Grid */}
-      <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-card">
+      <div className="qf-card overflow-hidden">
         {query.isError && (
-          <div className="p-3">
-            <ErrorBanner error={query.error} title="Could not load rows" onRetry={() => void query.refetch()} />
-            {hasCriteria && <p className="mt-2 text-xs text-muted">If a filter value is the cause, remove that filter above and the rows reload.</p>}
+          <div className="p-4">
+            <ErrorBanner error={query.error} title="Couldn't load the rows" onRetry={() => void query.refetch()} />
+            {hasCriteria && <p className="mt-2 text-xs text-muted">If a filter is the cause, remove it above and the rows load again.</p>}
           </div>
         )}
         {query.isPending ? (
-          <SkeletonRows rows={8} className="p-4" />
+          <SkeletonRows rows={8} className="p-5" />
         ) : data && !query.isError ? (
           data.rows.length === 0 ? (
             <EmptyState
               icon={<Search />}
-              title={hasCriteria ? "No rows match" : "This table has no rows"}
-              description={hasCriteria ? "Nothing matches the current search and filters." : "Rows appear here once the table has data."}
+              title={hasCriteria ? "No rows match" : "This table is empty"}
+              description={hasCriteria ? "Nothing matches your search and filters. Try removing one." : "There are no rows yet. Rows show up here as soon as the table has data."}
               action={
                 hasCriteria ? (
                   <Button
+                    icon={<X />}
                     onClick={() => {
                       setFilters([]);
                       setSearchText("");
@@ -254,19 +266,19 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
           ) : (
             <div className={cn("max-h-[62vh] overflow-auto", refetching && "opacity-70 transition-opacity")} tabIndex={-1}>
               <table className="w-full border-collapse text-left text-sm" aria-label={`Rows of ${table}`} aria-rowcount={data.total_rows}>
-                <thead className="sticky top-0 z-10 bg-sunken text-xs text-muted shadow-[inset_0_-1px_0_rgb(var(--qf-line))]">
+                <thead className="sticky top-0 z-10 bg-surface text-xs text-muted shadow-[inset_0_-1px_0_rgb(var(--qf-line))]">
                   <tr>
                     {data.columns.map((column) => {
                       const sorted = activeSort === column.name;
                       return (
-                        <th key={column.name} scope="col" aria-sort={sorted ? (activeDir === "asc" ? "ascending" : "descending") : "none"} className="whitespace-nowrap p-0 font-medium">
+                        <th key={column.name} scope="col" aria-sort={sorted ? (activeDir === "asc" ? "ascending" : "descending") : "none"} className="whitespace-nowrap p-0 font-semibold first:pl-2">
                           <button
                             type="button"
                             onClick={() => toggleSort(column.name)}
-                            title={`${column.name} (${column.type})${column.nullable ? "" : ", not null"} - click to sort`}
-                            className={cn("flex w-full items-center gap-1.5 px-3 py-2 text-left hover:bg-line/40 hover:text-fg", sorted && "text-fg", isNumericType(column.type) && "justify-end")}
+                            title={`${column.name}: ${typeWord(kindOfType(column.type))}${column.nullable ? "" : ", always filled in"}. Select to sort.`}
+                            className={cn("flex w-full items-center gap-1.5 px-3 py-3 text-left normal-case tracking-normal hover:bg-sunken hover:text-fg", sorted && "text-fg", isNumericType(column.type) && "justify-end")}
                           >
-                            {column.is_primary_key && <KeyRound className="h-3 w-3 shrink-0 text-accent" aria-label="Primary key" />}
+                            {column.is_primary_key && <KeyRound className="h-3 w-3 shrink-0 text-accent" aria-label="Row ID" />}
                             <span className="font-mono">{column.name}</span>
                             {sorted ? (
                               activeDir === "asc" ? (
@@ -283,7 +295,7 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
                     })}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-line">
+                <tbody className="divide-y divide-line/70">
                   {data.rows.map((row, index) => {
                     const key = rowKey(data, row, index);
                     const selected = selectedRowKey === key;
@@ -299,7 +311,7 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
                         key={key}
                         tabIndex={0}
                         aria-selected={selected || undefined}
-                        aria-label={`Row ${(data.page - 1) * data.page_size + index + 1}; press Enter for details`}
+                        aria-label={`Row ${(data.page - 1) * data.page_size + index + 1}; press Enter to see all of it`}
                         onClick={open}
                         onKeyDown={(event) => {
                           if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -307,12 +319,12 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
                             open();
                           }
                         }}
-                        className={cn("cursor-pointer hover:bg-sunken/70 focus-visible:bg-sunken/70", selected && "bg-accent-soft/60")}
+                        className={cn("cursor-pointer transition-colors hover:bg-sunken/80 focus-visible:bg-sunken/80", selected && "bg-accent-soft/70")}
                       >
                         {data.columns.map((column, i) => {
                           const numeric = isNumericType(column.type);
                           return (
-                            <td key={column.name} className={cn("max-w-[20rem] truncate px-3 py-1.5 align-middle", numeric && "text-right")}>
+                            <td key={column.name} className={cn("max-w-[20rem] truncate px-3 py-2.5 align-middle first:pl-5", numeric && "text-right", column.is_primary_key && "font-medium")}>
                               <CellValue value={row[i]} numeric={numeric} />
                             </td>
                           );
@@ -327,7 +339,7 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
         ) : null}
         {data && (
           <Pagination
-            className="border-t border-line"
+            className="border-t border-line/70"
             page={data.page}
             pageSize={data.page_size}
             total={data.total_rows}
@@ -335,15 +347,17 @@ export function RowsTab({ connectionId, table, schemaTable, initialFilters, sele
             disabled={query.isFetching}
             onPageChange={setPage}
           >
-            <span className="hidden sm:inline">{formatDuration(data.duration_ms)}</span>
+            <span className="hidden sm:inline" title="How long the database took">
+              {formatDuration(data.duration_ms)}
+            </span>
           </Pagination>
         )}
       </div>
 
       {data && (
-        <details className="rounded-md border border-line bg-surface px-3 py-2">
-          <summary className="cursor-pointer select-none text-xs font-medium text-muted">SQL for this view (read-only role, values shown inline for display)</summary>
-          <div className="mt-2 space-y-2">
+        <details className="qf-card px-5 py-3">
+          <summary className="cursor-pointer select-none text-xs font-medium text-muted hover:text-fg">See the SQL behind this view (for people who know SQL)</summary>
+          <div className="mt-3 space-y-2">
             <CodeBlock code={data.sql_preview} language="sql" maxHeight={180} />
             <Button size="sm" icon={<TerminalSquare />} onClick={() => openInStudio(navigate, { sql: data.sql_preview, title: table })}>
               Open in SQL Studio

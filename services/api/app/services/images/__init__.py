@@ -33,6 +33,7 @@ from app.core.logging import get_logger
 from app.core.time import iso, utcnow
 from app.models import ImageProposal, UploadedAsset
 from app.services.ai import get_provider, log_model_call, model_info, prompts, vision_model_id
+from app.services.ai.base import friendly_failure
 from app.services.audit import record_event
 from app.services.images.proposal import confidence_summary, contains_instruction_text, normalize_body
 
@@ -286,7 +287,7 @@ def analyze_image(db: Session, ctx: ConnectionContext, *, file_name: str | None,
         try:
             record_event(
                 db, workspace_id=ctx.workspace_id, actor_id=ctx.user.id, event_type="image.analysis_failed",
-                outcome="error", target_type="asset", summary=f"Image analysis failed: {exc.code}",
+                outcome="error", target_type="asset", summary=f"Image analysis failed: {friendly_failure(exc.code)}",
                 metadata={"file_name": name, "error_code": exc.code, "provider": exc.details.get("provider"),
                           "attempts": exc.details.get("attempts"), "reason": exc.details.get("reason"),
                           "checksum": image.checksum},

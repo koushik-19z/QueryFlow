@@ -98,7 +98,7 @@ export function SaveQueryModal({ open, onClose, mode, sql, defaultName, existing
       onClose={onClose}
       dismissable={!save.isPending}
       title={mode === "edit" ? "Edit saved query" : "Save query"}
-      description={mode === "edit" ? "Change the name, description or tags. The SQL text is not changed here." : "Saves the SQL text for everyone in this workspace. A saved query is validated by the server each time it is run."}
+      description={mode === "edit" ? "Change the name, description or tags. The SQL itself stays the same." : "Saves this SQL for everyone in the workspace. It's checked again every time someone runs it."}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={save.isPending}>
@@ -132,7 +132,7 @@ export function SaveQueryModal({ open, onClose, mode, sql, defaultName, existing
         )}
         {mode === "create" && sql !== undefined && (
           <div>
-            <p className="mb-1 text-xs font-medium text-muted">SQL to save</p>
+            <p className="mb-1 text-xs font-medium text-muted">SQL that will be saved</p>
             <CodeBlock code={sql} language="sql" maxHeight={140} copyable={false} />
           </div>
         )}
@@ -202,11 +202,11 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
 
   return (
     <>
-      <Drawer open={open} onClose={onClose} title="Saved queries" description={`Shared with everyone in ${workspace.name}. Opening one loads its SQL into a tab; nothing runs until you run it.`} widthClassName="max-w-xl">
+      <Drawer open={open} onClose={onClose} title="Saved queries" description={`Shared with everyone in ${workspace.name}. Opening one puts its SQL in a new tab; nothing runs until you press Run.`} widthClassName="max-w-xl">
         <div className="space-y-3">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
-            <Input data-autofocus="" type="search" aria-label="Search saved queries" placeholder="Search name, description or SQL" className="pl-8" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" aria-hidden="true" />
+            <Input data-autofocus="" type="search" aria-label="Search saved queries" placeholder="Search by name, description or SQL" className="rounded-full pl-10" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
 
           {allTags.length > 0 && (
@@ -215,7 +215,7 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
                 type="button"
                 aria-pressed={tag === null}
                 onClick={() => setTag(null)}
-                className={cn("rounded-full border px-2 py-0.5 text-2xs font-medium", tag === null ? "border-accent/40 bg-accent-soft text-accent" : "border-line-strong text-muted hover:bg-sunken")}
+                className={cn("rounded-full border px-3 py-1 text-xs font-medium", tag === null ? "border-accent/30 bg-accent-soft text-accent" : "border-line-strong bg-surface text-muted hover:bg-sunken")}
               >
                 All
               </button>
@@ -225,7 +225,7 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
                   type="button"
                   aria-pressed={tag === name}
                   onClick={() => setTag(tag === name ? null : name)}
-                  className={cn("rounded-full border px-2 py-0.5 text-2xs font-medium", tag === name ? "border-accent/40 bg-accent-soft text-accent" : "border-line-strong text-muted hover:bg-sunken")}
+                  className={cn("rounded-full border px-3 py-1 text-xs font-medium", tag === name ? "border-accent/30 bg-accent-soft text-accent" : "border-line-strong bg-surface text-muted hover:bg-sunken")}
                 >
                   {name} <span className="opacity-70">{count}</span>
                 </button>
@@ -250,12 +250,21 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
                 }
               />
             ) : (
-              <EmptyState icon={<Bookmark />} title="No saved queries yet" description={can.edit ? "Write a query and choose Save to keep it for the whole workspace." : "Nobody in this workspace has saved a query yet. Editors and above can save queries."} />
+              <EmptyState
+                icon={<Bookmark />}
+                title="No saved queries yet"
+                description={can.edit ? "Write a query, then choose Save to keep it for everyone in the workspace." : "Nobody in this workspace has saved a query yet. Editors, admins and owners can save queries."}
+                action={
+                  <Button size="sm" onClick={onClose}>
+                    Back to the editor
+                  </Button>
+                }
+              />
             )
           ) : (
             <ul className={cn("space-y-2", list.isFetching && "opacity-70")} aria-label="Saved queries" aria-busy={list.isFetching}>
               {items.map((query) => (
-                <li key={query.id} className="rounded-md border border-line bg-surface p-3">
+                <li key={query.id} className="rounded-2xl bg-surface p-4 shadow-soft ring-1 ring-line">
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-sm font-medium text-fg">{query.name}</p>
@@ -277,7 +286,7 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
                       </Button>
                     </div>
                   </div>
-                  <pre className="mt-2 max-h-16 overflow-hidden whitespace-pre-wrap break-words rounded bg-sunken px-2 py-1.5 font-mono text-2xs leading-4 text-muted">{truncateText(query.sql_text, 260)}</pre>
+                  <pre className="mt-2.5 max-h-16 overflow-hidden whitespace-pre-wrap break-words rounded-lg bg-sunken px-2.5 py-1.5 font-mono text-2xs leading-4 text-muted">{truncateText(query.sql_text, 260)}</pre>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     {query.tags.map((t) => (
                       <button key={t} type="button" onClick={() => setTag(t)} title={`Filter by tag ${t}`} className="rounded-full">
@@ -286,7 +295,7 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
                         </Badge>
                       </button>
                     ))}
-                    <span className="ml-auto text-2xs text-subtle">
+                    <span className="ml-auto text-2xs text-muted">
                       {query.owner ? `${query.owner.display_name} · ` : ""}updated {formatRelativeTime(query.updated_at)}
                     </span>
                   </div>
@@ -314,7 +323,7 @@ export function SavedQueriesDrawer({ open, onClose, onOpen, onChanged, onDeleted
         dismissable={!remove.isPending}
         size="sm"
         title="Delete saved query?"
-        description={deleting ? `"${deleting.name}" is removed for everyone in the workspace. This cannot be undone. Tabs that already have it open keep their SQL text.` : undefined}
+        description={deleting ? `"${deleting.name}" will be removed for everyone in the workspace, and this can't be undone. Tabs that already have it open keep their SQL.` : undefined}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleting(null)} disabled={remove.isPending}>

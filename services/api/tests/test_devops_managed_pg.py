@@ -78,6 +78,43 @@ def test_managed_mode_reports_unreachable_server_without_leaking_the_password():
     assert "provisioning failed" in str(excinfo.value)
 
 
+def test_embedded_start_retry_drops_the_half_started_cached_instance(tmp_path, monkeypatch):
+    """pgserver caches an instance by path before its 10 s start timeout fires. The retry
+    must evict it, or the next get_server() returns a handle with no postmaster info."""
+    import subprocess
+    import types
+
+    pg_dir = tmp_path / "pg"
+    instances: dict = {}
+    calls: list[int] = []
+
+    def get_server(path):
+        calls.append(1)
+        if path in instances:
+            return instances[path]
+        handle = object()
+        instances[path] = handle
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired("pg_ctl", 10)
+        return handle
+
+    fake = types.SimpleNamespace(get_server=get_server, PostgresServer=types.SimpleNamespace(_instances=instances))
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    first_stale = None
+
+    def spy(path):
+        nonlocal first_stale
+        if calls and first_stale is None:
+            first_stale = instances.get(path)
+        return get_server(path)
+
+    fake.get_server = spy
+    server = bootstrap._get_server_with_recovery(fake, pg_dir, attempts=3, delay_s=0)
+    assert len(calls) == 2
+    assert first_stale is None, "the half-started instance was still cached on retry"
+    assert server is instances[pg_dir]
+
+
 # ------------------------------------------------------------- real provisioning
 
 @pytest.fixture(scope="module")

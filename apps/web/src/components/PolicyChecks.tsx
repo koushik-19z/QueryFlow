@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Hourglass, MinusCircle, ShieldAlert, Shiel
 import type { DraftValidation, PolicyCheck, PolicyResult, PolicyViolation } from "@/lib/api/types";
 import { humanize } from "@/lib/format";
 import { Badge, RiskBadge, type BadgeTone } from "./Badge";
-import { Spinner } from "./Feedback";
+import { describeError, plainLanguage, Spinner } from "./Feedback";
 import { cn } from "./cn";
 
 type AnyPolicy = PolicyResult | DraftValidation;
@@ -15,11 +15,11 @@ function isPolicyResult(policy: AnyPolicy): policy is PolicyResult {
 
 const STATUS_META: Record<AnyStatus, { tone: BadgeTone; label: string; icon: ReactNode }> = {
   allowed: { tone: "success", label: "Allowed", icon: <ShieldCheck /> },
-  passed: { tone: "success", label: "Passed validation", icon: <ShieldCheck /> },
-  requires_approval: { tone: "warning", label: "Requires approval", icon: <Hourglass /> },
-  denied: { tone: "danger", label: "Denied by policy", icon: <ShieldAlert /> },
-  failed: { tone: "danger", label: "Failed validation", icon: <ShieldAlert /> },
-  skipped: { tone: "neutral", label: "Not validated", icon: <MinusCircle /> },
+  passed: { tone: "success", label: "Checks passed", icon: <ShieldCheck /> },
+  requires_approval: { tone: "warning", label: "Needs approval", icon: <Hourglass /> },
+  denied: { tone: "danger", label: "Blocked by a safety rule", icon: <ShieldAlert /> },
+  failed: { tone: "danger", label: "Checks failed", icon: <ShieldAlert /> },
+  skipped: { tone: "neutral", label: "Not checked", icon: <MinusCircle /> },
 };
 
 /** Compact status pill for a server validation result. */
@@ -39,6 +39,31 @@ function detailText(violation: PolicyViolation): string | null {
   return null;
 }
 
+/** Plain names for the server's check ids, plus the sentence shown when the check passed. */
+const CHECK_INFO: Record<string, { label: string; ok?: string }> = {
+  size_limit: { label: "Not too long", ok: "The SQL is within the length limit." },
+  parse: { label: "SQL is readable", ok: "QueryFlow could read the SQL." },
+  single_statement: { label: "One statement", ok: "There is exactly one statement." },
+  statement_type: { label: "Allowed kind of query" },
+  dangerous_constructs: { label: "No blocked functions", ok: "No blocked functions or clauses are used." },
+  system_catalogs: { label: "No hidden system tables", ok: "Only your own tables are used." },
+  schema_grounding: { label: "Tables and columns exist", ok: "Every table and column it uses exists." },
+  role_permission: { label: "Your role allows it" },
+};
+
+function checkLabel(name: string): string {
+  return CHECK_INFO[name]?.label ?? humanize(name);
+}
+
+function checkMessage(check: PolicyCheck): string {
+  if (check.passed) {
+    const ok = CHECK_INFO[check.name]?.ok;
+    if (ok) return ok;
+    if (check.name === "statement_type") return /approv/i.test(check.message) ? "Allowed after review and approval." : "This kind of query is allowed.";
+  }
+  return plainLanguage(check.message);
+}
+
 function CheckRow({ check }: { check: PolicyCheck }) {
   return (
     <li className="flex items-start gap-2">
@@ -49,8 +74,8 @@ function CheckRow({ check }: { check: PolicyCheck }) {
       )}
       <span className="min-w-0">
         <span className="sr-only">{check.passed ? "Passed: " : "Failed: "}</span>
-        <span className="font-medium text-fg">{humanize(check.name)}</span>
-        <span className="text-muted"> - {check.message}</span>
+        <span className="font-medium text-fg">{checkLabel(check.name)}</span>
+        <span className="text-muted"> - {checkMessage(check)}</span>
       </span>
     </li>
   );
@@ -73,16 +98,15 @@ export function PolicyChecks({ policy, compact = false, className }: PolicyCheck
   return (
     <div className={cn("space-y-2 text-xs", className)}>
       {violations.length > 0 && (
-        <ul className="space-y-1.5" aria-label="Policy violations">
+        <ul className="space-y-1.5" aria-label="Problems found">
           {violations.map((violation, i) => {
             const extra = detailText(violation);
             return (
-              <li key={`${violation.code}-${i}`} className="flex items-start gap-2 rounded-md border border-danger/25 bg-danger-soft px-2.5 py-1.5">
+              <li key={`${violation.code}-${i}`} className="flex items-start gap-2 rounded-xl border border-danger/20 bg-danger-soft px-3 py-2">
                 <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
                 <span className="min-w-0">
-                  <span className="break-words text-fg">{violation.message}</span>
+                  <span className="break-words text-fg">{plainLanguage(violation.message)}</span>
                   {extra && <span className="block text-muted">{extra}</span>}
-                  <span className="mt-0.5 block font-mono text-2xs text-muted">{violation.code}</span>
                 </span>
               </li>
             );
@@ -94,7 +118,7 @@ export function PolicyChecks({ policy, compact = false, className }: PolicyCheck
           {warnings.map((warning, i) => (
             <li key={i} className="flex items-start gap-2 text-fg">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-              <span className="break-words">{warning}</span>
+              <span className="break-words">{plainLanguage(warning)}</span>
             </li>
           ))}
         </ul>
@@ -102,17 +126,17 @@ export function PolicyChecks({ policy, compact = false, className }: PolicyCheck
       {compact ? (
         checks.length > 0 && (
           <p className="text-muted">
-            {passed} of {checks.length} server checks passed.
+            {passed} of {checks.length} safety checks passed.
           </p>
         )
       ) : checks.length > 0 ? (
-        <ul className="space-y-1" aria-label="Validation checks">
+        <ul className="space-y-1" aria-label="Safety checks">
           {checks.map((check) => (
             <CheckRow key={check.name} check={check} />
           ))}
         </ul>
       ) : (
-        violations.length === 0 && warnings.length === 0 && <p className="text-muted">No validation checks were run.</p>
+        violations.length === 0 && warnings.length === 0 && <p className="text-muted">No safety checks were run.</p>
       )}
     </div>
   );
@@ -133,22 +157,22 @@ export interface ValidationPanelProps {
 }
 
 /** Header (status, statement type, risk, tables) + PolicyChecks. Shared by Studio, Ask, Builder and History. */
-export function ValidationPanel({ policy, loading = false, error, compact = false, title = "Server validation", className, actions }: ValidationPanelProps) {
+export function ValidationPanel({ policy, loading = false, error, compact = false, title = "Safety check", className, actions }: ValidationPanelProps) {
   const full = policy && isPolicyResult(policy) ? policy : null;
   return (
-    <section className={cn("rounded-md border border-line bg-surface", className)} aria-label={title}>
-      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <h3 className="mr-auto text-xs font-semibold uppercase tracking-wide text-muted">{title}</h3>
-        {loading && <Spinner size="sm" label="Validating…" />}
+    <section className={cn("rounded-2xl border border-line bg-surface", className)} aria-label={title}>
+      <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+        <h3 className="mr-auto text-sm font-semibold text-fg">{title}</h3>
+        {loading && <Spinner size="sm" label="Checking…" />}
         {policy && <PolicyBadge status={policy.status} />}
         {full && full.statement_type !== "unknown" && <Badge>{full.statement_type.toUpperCase()}</Badge>}
         {full && <RiskBadge risk={full.risk} />}
         {actions}
       </header>
-      <div className="px-3 py-2.5">
+      <div className="px-4 py-3">
         {error ? (
           <p role="alert" className="text-xs text-danger">
-            Validation request failed: {error instanceof Error ? error.message : "unexpected error"}
+            The safety check could not run: {describeError(error).message}
           </p>
         ) : policy ? (
           <>
@@ -156,12 +180,11 @@ export function ValidationPanel({ policy, loading = false, error, compact = fals
             {full && full.tables_used.length > 0 && (
               <p className="mt-2 text-xs text-muted">
                 Tables: <span className="font-mono text-fg">{full.tables_used.join(", ")}</span>
-                <span className="ml-2">Schema v{full.schema_version}</span>
               </p>
             )}
           </>
         ) : (
-          <p className="text-xs text-muted">{loading ? "Checking the statement against server policy…" : "Nothing validated yet. Every statement is checked by the server before it can run."}</p>
+          <p className="text-xs text-muted">{loading ? "Checking the query against the safety rules…" : "Not checked yet. Every query is checked by the server before it can run."}</p>
         )}
       </div>
     </section>

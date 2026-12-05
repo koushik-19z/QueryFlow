@@ -1,12 +1,13 @@
 # QueryFlow security model
 
-This document is the threat model for the prototype, a precise statement of what
-the model provider receives, and what QueryFlow stores and for how long. It
-describes the code in this repository as it is, including what is missing.
+This is our threat model for the prototype. It also states exactly what the
+external query assistant service receives, and what QueryFlow stores and for
+how long. It describes the code in this repository as it is now, including the
+parts that are missing.
 
-> QueryFlow v0.1.0 is a prototype for demonstrations with seeded data. It has
-> had no external security review. Do not use it with real data. The gap list is
-> in [DEPLOYMENT.md](DEPLOYMENT.md#production-readiness).
+QueryFlow v0.1.0 is a prototype for demonstrations with seeded data, and nobody
+outside the team has reviewed its security. Do not use it with real data. The
+list of gaps is in [DEPLOYMENT.md](DEPLOYMENT.md#production-readiness).
 
 - [The rule](#the-rule)
 - [Assets and actors](#assets-and-actors)
@@ -14,7 +15,7 @@ describes the code in this repository as it is, including what is missing.
 - [Execution policy](#execution-policy)
 - [Database roles](#database-roles)
 - [Threats and mitigations](#threats-and-mitigations)
-- [What the model sees](#what-the-model-sees)
+- [What the query assistant service receives](#what-the-query-assistant-service-receives)
 - [Data retention](#data-retention)
 - [Secrets](#secrets)
 - [Residual risks and known gaps](#residual-risks-and-known-gaps)
@@ -22,9 +23,12 @@ describes the code in this repository as it is, including what is missing.
 
 ## The rule
 
-**The model proposes SQL. The backend parses and authorizes it. The database
-enforces its own permissions. A person approves any change.** No single layer is
-trusted to be sufficient.
+The query assistant service only suggests SQL. The backend parses and
+authorizes it. The database enforces its own permissions. A person approves any
+change. We do not trust any single one of these layers to be enough on its own.
+
+In the tables below, "the model" means that external service (Google Gemini
+API, or the offline `mock` provider in tests and demos).
 
 ## Assets and actors
 
@@ -114,10 +118,10 @@ How the owner role is realised depends on the deployment:
 | **Prompt injection** in a prompt, schema comment, image or imported file | Untrusted text is delimited, stripped of delimiter look-alikes and length-capped; the system prompt says it is data; the model has no tools; whatever it returns still passes the gate; image analysis reports instruction-like text as a warning | The model can still be talked into a wrong but harmless SELECT, or a misleading explanation. Review the SQL, not only the explanation |
 | **Excessive model agency** | No execution tool, no shell, no file access, no secrets in context. Drafts are never run automatically; mutations never have a Run button | None beyond wrong suggestions |
 | **Hallucinated tables or columns** | Every reference must resolve against the snapshot; one repair attempt, then the draft is returned as rejected with no runnable SQL | |
-| **Broken authorization / cross-tenant access** | Every route resolves workspace membership and role on the server; unknown or foreign ids return 404; tests cover every route group with a foreign user and a viewer | All workspaces share one demo target database. The `public` demo tables are common to everyone. `sandbox` tables are isolated by an ownership registry (`sandbox_tables`): snapshots, the gate, browsing and AI grounding only include a workspace's own tables. This is application-level isolation; the database roles themselves can read every sandbox table |
+| **Broken authorization / cross-tenant access** | Every route resolves workspace membership and role on the server; unknown or foreign ids return 404; tests cover every route group with a foreign user and a viewer | All workspaces share one demo target database. The `public` demo tables are common to everyone. `sandbox` tables are isolated by an ownership registry (`sandbox_tables`): snapshots, the gate, browsing and the schema context sent with questions only include a workspace's own tables. This is application-level isolation; the database roles themselves can read every sandbox table |
 | **Credential leak** | Database URLs and the model key exist only in server configuration; never in API responses, never sent to the model; logs redact registered secrets and credential-like keys; CLI commands print no connection strings | An operator with shell access sees them in the environment |
 | **Arbitrary-host connections / SSRF** | Connections can only reference a preconfigured server-side target key. A host-like value is refused with `ARBITRARY_HOST_NOT_ALLOWED`. The only outbound call is to the configured model API base | `GEMINI_API_BASE` is operator-controlled configuration |
-| **Expensive queries / denial of service** | Statement and lock timeouts, row and byte caps, SQL length cap, page-size caps, export and import row caps, per-user rate limits on AI, image and connection-test routes, per-email login throttle | Limits are per process and in memory. No global concurrency limit; no rate limit on ordinary query routes; request bodies are size-checked only after upload (put a body limit on the reverse proxy) |
+| **Expensive queries / denial of service** | Statement and lock timeouts, row and byte caps, SQL length cap, page-size caps, export and import row caps, per-user rate limits on question, explanation, image and connection-test routes, per-email login throttle | Limits are per process and in memory. No global concurrency limit; no rate limit on ordinary query routes; request bodies are size-checked only after upload (put a body limit on the reverse proxy) |
 | **Malicious image upload** | Size cap, magic-byte sniffing, Pillow verification, dimension and pixel caps (decompression bombs), re-encode to PNG (drops metadata and trailing data), server-generated file names, private directory, served only through an authenticated route with `Content-Security-Policy: default-src 'none'; sandbox` and `nosniff` | No malware scanning (`scan_status` is always `not_scanned`) |
 | **Malicious CSV / Excel import** | Extension and size checks, row cap, typed conversion on the server, identifiers normalised and allow-listed, new table in `sandbox` only, one transaction, admin or owner with typed confirmation | Spreadsheet formulas are not evaluated; cells without a cached value import as NULL |
 | **Sensitive data in logs** | Result rows are never logged or stored; audit metadata passes through key-based redaction; request logs carry method, path, status, duration and user id only | Prompts and SQL text are stored in the platform database by default (see retention) |
@@ -127,7 +131,7 @@ How the owner role is realised depends on the deployment:
 | **Stale schema** | Approvals and DDL re-validate against the current snapshot; a changed schema or a changed affected-row count stops the approval | |
 | **Unknown outcome of a write** | Rollback is reported only when the driver confirmed it; a lost connection during commit is recorded as `unknown` and is not retried | The lost-connection path has no automated test |
 
-## What the model sees
+## What the query assistant service receives
 
 QueryFlow calls the Google Generative Language REST API (`generateContent`,
 JSON output constrained by a response schema) over HTTPS with the key in the
@@ -137,11 +141,11 @@ JSON output constrained by a response schema) over HTTPS with the key in the
 
 | Feature | Content sent |
 |---------|--------------|
-| Ask QueryFlow (text to SQL) | The system instructions; your prompt; earlier turns of the same conversation (your prompts, the SQL drafted, clarifying questions); the SQL currently being refined, when the request carries it; the mode (read-only or change request); schema metadata for the relevant tables: schema and table names, column names and types, nullability, primary, unique and foreign keys, and table/column comments marked as untrusted text. Up to 14 tables are sent whole; for larger schemas the best-matching tables and their foreign-key neighbours |
+| Ask QueryFlow (question to SQL) | The system instructions; your prompt; earlier turns of the same conversation (your prompts, the SQL drafted, clarifying questions); the SQL currently being refined, when the request carries it; the mode (read-only or change request); schema metadata for the relevant tables: schema and table names, column names and types, nullability, primary, unique and foreign keys, and table/column comments marked as untrusted text. Up to 14 tables are sent whole; for larger schemas the best-matching tables and their foreign-key neighbours |
 | Repair attempt | The above plus the rejected candidate and the gate's violation messages |
-| Regenerate | The above plus your feedback text |
-| Explain SQL | The SQL statement, the schema metadata for it, and the reply language |
-| Image to SQL | The uploaded image after re-encoding to PNG (metadata stripped), the source-type hint and your notes |
+| Try again (regenerate) | The above plus your feedback text |
+| Plain-English explanation | The SQL statement, the schema metadata for it, and the reply language |
+| Diagram to tables | The uploaded image after re-encoding to PNG (metadata stripped), the source-type hint and your notes |
 
 **Never sent**
 
@@ -215,8 +219,8 @@ contains placeholders only. The demo account passwords are public test values.
   the web app (add at the reverse proxy).
 - `/api/v1/docs` (Swagger UI) is enabled and loads its assets from a CDN.
 - Audit events are tamper-evident only.
-- The model can be wrong. The explanation is generated text; the SQL and the
-  server's validation panel are the source of truth.
+- Suggestions can be wrong. The explanation is only a description; the SQL
+  itself and the server's check results are what count.
 
 ## Reporting a vulnerability
 

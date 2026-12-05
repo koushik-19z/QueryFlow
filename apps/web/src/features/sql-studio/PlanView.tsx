@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Info } from "lucide-react";
-import { Badge, CodeBlock, cn } from "@/components";
+import { CodeBlock, SegmentedControl, StatusPill, cn } from "@/components";
 import type { ExplainResult, JsonValue } from "@/lib/api/types";
 import { formatDuration, formatNumber } from "@/lib/format";
 
@@ -95,8 +95,8 @@ function PlanNodeRow({ node, depth, rootCost, analyzed }: { node: PlanNode; dept
             </span>
           </div>
           {share !== null && (
-            <div className="mt-1 h-1 w-full max-w-xs overflow-hidden rounded-full bg-line" title={`${share.toFixed(0)}% of the plan's total estimated cost (cumulative)`}>
-              <div className="h-full rounded-full bg-accent/70" style={{ width: `${share}%` }} />
+            <div className="mt-1 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-chart-2" title={`${share.toFixed(0)}% of the plan's total estimated cost (including the steps below it)`}>
+              <div className="h-full rounded-full bg-brand" style={{ width: `${share}%` }} />
             </div>
           )}
           {(conditions.length > 0 || removed !== null) && (
@@ -130,9 +130,9 @@ function PlanNodeRow({ node, depth, rootCost, analyzed }: { node: PlanNode; dept
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-md border border-line bg-surface px-3 py-2">
-      <dt className="text-2xs uppercase tracking-wide text-muted">{label}</dt>
-      <dd className="mt-0.5 text-sm font-medium text-fg">{value}</dd>
+    <div className="rounded-xl bg-sunken/80 px-3.5 py-2.5 ring-1 ring-line/60">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-0.5 text-lg font-semibold tabular-nums tracking-tight text-fg">{value}</dd>
     </div>
   );
 }
@@ -148,10 +148,10 @@ export function PlanView({ explain }: { explain: ExplainResult }) {
   const rootCost = s.total_cost ?? (root ? (num(root, "Total Cost") ?? 0) : 0);
 
   return (
-    <div className="space-y-4 p-3">
+    <div className="space-y-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={s.analyzed ? "warning" : "info"}>{s.analyzed ? "EXPLAIN ANALYZE (the query was executed)" : "EXPLAIN (estimates only, not executed)"}</Badge>
-        {s.relations.length > 0 && <span className="text-xs text-muted">Relations: <span className="font-mono text-fg">{s.relations.join(", ")}</span></span>}
+        <StatusPill tone={s.analyzed ? "warning" : "info"}>{s.analyzed ? "Measured: the query was run (read-only)" : "Estimate only: the query was not run"}</StatusPill>
+        {s.relations.length > 0 && <span className="text-xs text-muted">Tables: <span className="font-mono text-fg">{s.relations.join(", ")}</span></span>}
       </div>
 
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -162,15 +162,15 @@ export function PlanView({ explain }: { explain: ExplainResult }) {
         <Stat label="Execution time" value={s.execution_time_ms === null ? (s.analyzed ? "-" : "Not executed") : planTime(s.execution_time_ms)} />
       </dl>
 
-      <section aria-label="Optimization hints">
-        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Hints</h3>
+      <section aria-label="Tips">
+        <h3 className="mb-1.5 text-xs font-semibold text-muted">Tips</h3>
         {explain.hints.length === 0 ? (
-          <p className="text-sm text-muted">No hints for this plan. That is not a guarantee the query is optimal; it means none of the rule-based checks found something worth pointing out.</p>
+          <p className="text-sm text-muted">No tips for this plan. That doesn't promise the query is as fast as it can be; it means none of our checks spotted anything worth mentioning.</p>
         ) : (
           <>
             <ul className="space-y-2">
               {explain.hints.map((hint, i) => (
-                <li key={i} className={cn("rounded-md border px-3 py-2", hint.severity === "warning" ? "border-warning/30 bg-warning-soft" : "border-line bg-surface")}>
+                <li key={i} className={cn("rounded-xl px-3.5 py-2.5 ring-1", hint.severity === "warning" ? "bg-warning-soft ring-warning/20" : "bg-sunken/70 ring-line/60")}>
                   <div className="flex items-start gap-2">
                     {hint.severity === "warning" ? (
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
@@ -182,7 +182,7 @@ export function PlanView({ explain }: { explain: ExplainResult }) {
                       <p className="mt-0.5 break-words text-sm text-fg/90">{hint.detail}</p>
                       {hint.evidence && (
                         <p className="mt-1 break-words text-xs text-muted">
-                          Evidence: <span className="font-mono">{hint.evidence}</span>
+                          Why we think so: <span className="font-mono">{hint.evidence}</span>
                         </p>
                       )}
                     </div>
@@ -190,35 +190,30 @@ export function PlanView({ explain }: { explain: ExplainResult }) {
                 </li>
               ))}
             </ul>
-            <p className="mt-1.5 text-xs text-subtle">Hints are observations from the plan above, not guarantees. Measure before and after changing anything.</p>
+            <p className="mt-1.5 text-xs text-muted">Tips are observations from the plan, not guarantees. Measure before and after you change anything.</p>
           </>
         )}
       </section>
 
       <section aria-label="Query plan">
-        <div className="mb-1.5 flex items-center gap-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Plan</h3>
-          <div className="inline-flex overflow-hidden rounded-md border border-line-strong" role="group" aria-label="Plan format">
-            {(["tree", "text", "json"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                aria-pressed={view === option}
-                onClick={() => setView(option)}
-                className={cn(
-                  "h-7 border-l border-line-strong px-2.5 text-xs first:border-l-0",
-                  view === option ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-sunken",
-                )}
-              >
-                {option === "json" ? "JSON" : option === "tree" ? "Tree" : "Text"}
-              </button>
-            ))}
-          </div>
-          <span className="ml-auto text-xs text-muted">Explained in {formatDuration(explain.duration_ms)}</span>
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+          <h3 className="text-xs font-semibold text-muted">Plan</h3>
+          <SegmentedControl<View>
+            size="sm"
+            label="Plan format"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "tree", label: "Tree" },
+              { value: "text", label: "Text" },
+              { value: "json", label: "JSON" },
+            ]}
+          />
+          <span className="ml-auto text-xs text-muted">Took {formatDuration(explain.duration_ms)}</span>
         </div>
         {view === "tree" ? (
           root ? (
-            <ul role="tree" aria-label="Plan nodes" className="rounded-md border border-line bg-surface p-1.5">
+            <ul role="tree" aria-label="Plan steps" className="rounded-xl bg-surface p-1.5 ring-1 ring-line">
               <PlanNodeRow node={root} depth={0} rootCost={rootCost} analyzed={s.analyzed} />
             </ul>
           ) : (

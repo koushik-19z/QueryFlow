@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { ApprovalModal, Button, ErrorBanner, LoadingBlock, Modal, PolicyChecks, ResultGrid } from "@/components";
+import { ApprovalModal, Button, ErrorBanner, LoadingBlock, Modal, PolicyChecks, ResultGrid, plainLanguage } from "@/components";
 import { isApiError, type ApiError } from "@/lib/api/client";
 import { createApproval, previewMutation } from "@/lib/api/endpoints";
 import type { Approval, MutationPreview } from "@/lib/api/types";
@@ -19,9 +19,9 @@ export interface MutationRequestDialogProps {
 }
 
 const ESTIMATE_NOTE: Record<MutationPreview["estimate_method"], string> = {
-  exact_count: "Counted with the read-only role just now. It can change before approval; the reviewer sees a fresh count.",
-  values_count: "Number of rows in the VALUES list.",
-  unavailable: "The server could not estimate how many rows are affected, so this is treated as high risk.",
+  exact_count: "Counted just now with read-only access. The number can change before approval; the reviewer sees a fresh count.",
+  values_count: "The number of rows in the VALUES list.",
+  unavailable: "We couldn't work out how many rows this touches, so it's treated as high risk.",
 };
 
 /**
@@ -83,7 +83,7 @@ export function MutationRequestDialog({ sql, workspaceId, connectionId, draftId,
         onClose={close}
         title="Preview change"
         size="lg"
-        description="The server works out what this statement would change. Nothing is written."
+        description="We're working out what this query would change. Nothing is written."
         footer={
           <>
             <Button variant="ghost" onClick={close}>
@@ -100,7 +100,7 @@ export function MutationRequestDialog({ sql, workspaceId, connectionId, draftId,
         {preview.isError && !preview.isFetching ? (
           <ErrorBanner error={preview.error}>{deniedPolicy && <PolicyChecks className="mt-2" policy={deniedPolicy} compact />}</ErrorBanner>
         ) : (
-          <LoadingBlock label="Building the preview with the read-only role…" />
+          <LoadingBlock label="Building the preview (read-only)…" />
         )}
       </Modal>
     );
@@ -140,23 +140,23 @@ export function MutationRequestDialog({ sql, workspaceId, connectionId, draftId,
           </Button>
         )}
 
-        <p className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-fg">
+        <p className="flex items-start gap-2 rounded-xl bg-warning-soft px-3.5 py-2.5 text-sm text-fg ring-1 ring-warning/20">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
           <span>
-            This statement changes data. Sending the request writes nothing: a workspace admin or owner reviews it, and the server validates it again and executes it in a
-            transaction with the writer role only if they approve.
-            {data.requires_typed_confirmation && " Because the risk is high, the approver must also type a confirmation phrase."}
+            This query changes data. Sending the request changes nothing yet: an admin or owner of the workspace reviews it, and only if they approve is it checked again and
+            applied, all at once or not at all.
+            {data.requires_typed_confirmation && " Because the risk is high, the approver also has to type a confirmation phrase."}
           </span>
         </p>
 
         <p className="text-xs text-muted">{ESTIMATE_NOTE[data.estimate_method]}</p>
 
         {data.warnings.length > 0 && (
-          <ul className="space-y-1" aria-label="Preview warnings">
+          <ul className="space-y-1" aria-label="Things to watch out for">
             {data.warnings.map((warning, i) => (
               <li key={i} className="flex items-start gap-2 text-sm text-fg">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                <span className="break-words">{warning}</span>
+                <span className="break-words">{plainLanguage(warning)}</span>
               </li>
             ))}
           </ul>
@@ -165,7 +165,7 @@ export function MutationRequestDialog({ sql, workspaceId, connectionId, draftId,
         {data.before_rows.columns.length > 0 && data.before_rows.rows.length > 0 && (
           <div>
             <p className="mb-1 text-xs font-medium text-muted">
-              Rows this statement targets right now{data.before_rows.truncated ? ` (first ${data.before_rows.rows.length} shown)` : ""}
+              Rows this query would change, as they are now{data.before_rows.truncated ? ` (first ${data.before_rows.rows.length} shown)` : ""}
             </p>
             <ResultGrid columns={data.before_rows.columns} rows={data.before_rows.rows} showChart={false} maxHeight={200} />
           </div>

@@ -4,15 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="description" content="QueryFlow - an AI-assisted database workspace with server-side policy checks." />
+    <meta name="theme-color" content="#F2F2F0" />
+    <meta name="description" content="QueryFlow - ask questions about your database in plain language, browse tables and run safe, reviewed SQL." />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>QueryFlow</title>
     <script>
-      // Apply the stored theme before first paint to avoid a flash.
+      // Apply the stored theme before first paint to avoid a flash. Light is the default.
       (function () {
         try {
-          var t = localStorage.getItem("qf.theme");
-          var dark = t === "dark" || (t !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var follow = localStorage.getItem("qf.theme.followDevice") === "1";
+          var dark = follow
+            ? !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)
+            : localStorage.getItem("qf.theme") === "dark";
           if (dark) document.documentElement.classList.add("dark");
         } catch (e) {}
       })();

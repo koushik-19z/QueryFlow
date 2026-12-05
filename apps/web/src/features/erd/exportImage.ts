@@ -17,11 +17,13 @@ export function buildDiagramSvg(tables: DiagramTable[], links: DiagramLink[], po
     surface: tokenColor("--qf-surface"),
     sunken: tokenColor("--qf-sunken"),
     line: tokenColor("--qf-line-strong"),
+    hairline: tokenColor("--qf-line"),
     fg: tokenColor("--qf-fg"),
     muted: tokenColor("--qf-muted"),
     subtle: tokenColor("--qf-subtle"),
-    pk: tokenColor("--qf-warning"),
-    fk: tokenColor("--qf-info"),
+    pk: tokenColor("--qf-brand"),
+    pkRow: tokenColor("--qf-accent-soft"),
+    fk: tokenColor("--qf-muted"),
   };
   const margin = 32;
   const placed = tables.map((table) => ({ table, pos: positions[table.id] ?? { x: 0, y: 0 }, height: nodeHeight(table) }));
@@ -62,7 +64,7 @@ export function buildDiagramSvg(tables: DiagramTable[], links: DiagramLink[], po
     const ly = (y1 + y2) / 2;
     const labelWidth = link.label.length * 6 + 10;
     parts.push(
-      `<rect x="${lx - labelWidth / 2}" y="${ly - 8}" width="${labelWidth}" height="16" rx="4" fill="${colors.surface}"/>`,
+      `<rect x="${lx - labelWidth / 2}" y="${ly - 8}" width="${labelWidth}" height="16" rx="8" fill="${colors.surface}" stroke="${colors.line}"/>`,
       `<text x="${lx}" y="${ly + 3.5}" text-anchor="middle" font-size="10" font-weight="600" fill="${colors.muted}">${esc(link.label)}</text>`,
     );
   }
@@ -70,17 +72,17 @@ export function buildDiagramSvg(tables: DiagramTable[], links: DiagramLink[], po
   placed.forEach(({ table, pos, height: h }, tableIndex) => {
     const clipId = `c${tableIndex}`;
     parts.push(
-      `<clipPath id="${clipId}"><rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${h}" rx="8"/></clipPath>`,
+      `<clipPath id="${clipId}"><rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${h}" rx="16"/></clipPath>`,
       `<g clip-path="url(#${clipId})">`,
       `<rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${h}" fill="${colors.surface}"/>`,
-      `<rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${HEADER_HEIGHT}" fill="${colors.sunken}"/>`,
-      `<line x1="${pos.x}" y1="${pos.y + HEADER_HEIGHT}" x2="${pos.x + NODE_WIDTH}" y2="${pos.y + HEADER_HEIGHT}" stroke="${colors.line}"/>`,
-      `<text x="${pos.x + 10}" y="${pos.y + HEADER_HEIGHT / 2 + 4}" font-size="12" font-weight="700" fill="${colors.fg}">${
+      `<line x1="${pos.x}" y1="${pos.y + HEADER_HEIGHT}" x2="${pos.x + NODE_WIDTH}" y2="${pos.y + HEADER_HEIGHT}" stroke="${colors.hairline}"/>`,
+      `<text x="${pos.x + 12}" y="${pos.y + HEADER_HEIGHT / 2 + 4}" font-size="12" font-weight="700" fill="${colors.fg}">${
         table.schema ? `<tspan font-weight="400" fill="${colors.subtle}">${esc(table.schema)}.</tspan>` : ""
       }${esc(clip(table.title, 26 - (table.schema?.length ?? 0)))}</text>`,
     );
     table.columns.forEach((column, index) => {
       const y = pos.y + HEADER_HEIGHT + index * ROW_HEIGHT + ROW_HEIGHT / 2 + 4;
+      if (column.pk) parts.push(`<rect x="${pos.x}" y="${pos.y + HEADER_HEIGHT + index * ROW_HEIGHT}" width="${NODE_WIDTH}" height="${ROW_HEIGHT}" fill="${colors.pkRow}"/>`);
       const marker = column.pk ? "PK" : column.fk ? "FK" : "";
       if (marker) parts.push(`<text x="${pos.x + 8}" y="${y}" font-size="8.5" font-weight="700" fill="${column.pk ? colors.pk : colors.fk}">${marker}</text>`);
       parts.push(
@@ -88,7 +90,7 @@ export function buildDiagramSvg(tables: DiagramTable[], links: DiagramLink[], po
         `<text x="${pos.x + NODE_WIDTH - 8}" y="${y}" text-anchor="end" fill="${colors.subtle}">${esc(clip(column.type, 14))}${!column.nullable && !column.pk ? " *" : ""}</text>`,
       );
     });
-    parts.push(`</g>`, `<rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${h}" rx="8" fill="none" stroke="${colors.line}"/>`);
+    parts.push(`</g>`, `<rect x="${pos.x}" y="${pos.y}" width="${NODE_WIDTH}" height="${h}" rx="16" fill="none" stroke="${colors.line}"/>`);
   });
 
   parts.push(`</svg>`);
