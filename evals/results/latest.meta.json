@@ -1,0 +1,10 @@
+{
+    "finished_at":  "2026-12-05 06:12 UTC",
+    "provider":  "gemini",
+    "model":  "gemini-flash-lite-latest (reported: gemini-flash-lite-latest)",
+    "prompt_version":  "sql-draft/v1",
+    "row_counts_unchanged":  "yes",
+    "run_notes":  [
+                      "GEMINI_MODEL was overridden to gemini-flash-lite-latest for this run. A first attempt with the configured gemini-flash-latest scored 4/4 (s01-s04, 6-44 s per draft) and then every call failed with HTTP 429: the development key is on the free tier, which allows 20 requests per day for that model. Those partial results were discarded and are not part of the numbers below."
+                  ]
+}
