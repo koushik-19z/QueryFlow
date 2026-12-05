@@ -119,9 +119,23 @@ def test_embedded_start_retry_drops_the_half_started_cached_instance(tmp_path, m
 
 @pytest.fixture(scope="module")
 def cluster(tmp_path_factory):
+    import os
+    import shutil
+    import uuid
+    from pathlib import Path
+
     import pgserver
 
-    server = pgserver.get_server(tmp_path_factory.mktemp("managed-pg") / "pg")
+    # Python 3.12+ on Windows creates pytest's temp folders owner-only (mode 0o700 becomes an
+    # ACL), and initdb then fails with "could not create directory ...: File exists". Use the
+    # suite's data directory when one is set (CI and conftest set QF_DATA_DIR).
+    data_dir = os.environ.get("QF_DATA_DIR")
+    if data_dir:
+        root = Path(data_dir) / f"managed-pg-{uuid.uuid4().hex[:8]}"
+        root.mkdir(parents=True, exist_ok=True)
+    else:
+        root = tmp_path_factory.mktemp("managed-pg")
+    server = pgserver.get_server(root / "pg", cleanup_mode="delete")
     base = bootstrap._superuser_parts(server.get_uri())
     with bootstrap._connect(base, "postgres") as su:
         su.execute("CREATE ROLE qf_admin LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD 'admin-pw'")
@@ -132,6 +146,8 @@ def cluster(tmp_path_factory):
         yield base
     finally:
         server.cleanup()
+        if data_dir:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def test_managed_provisioning_with_a_non_superuser_admin(cluster):
