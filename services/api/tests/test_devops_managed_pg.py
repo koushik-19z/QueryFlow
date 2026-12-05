@@ -1,0 +1,167 @@
+"""Managed single-instance mode (QF_ADMIN_DATABASE_URL) and embedded URL handling.
+
+The provisioning test uses its OWN throwaway PostgreSQL cluster (pgserver in a
+temp directory), never the session's embedded cluster: roles are cluster-global
+and the target database name is fixed, so sharing would disturb other tests.
+The admin role is deliberately NOT a superuser (CREATEDB + CREATEROLE only),
+which is what managed providers hand out."""
+
+from __future__ import annotations
+
+import psycopg
+import pytest
+from sqlalchemy.engine import make_url
+
+from app.core.config import DEFAULT_SECRET_KEY, get_settings
+from app.db import bootstrap
+
+SECRET = "managed-mode-test-secret-key"
+
+
+def _conninfo(url: str) -> str:
+    return make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def _settings(admin_url: str, secret: str = SECRET):
+    return get_settings().model_copy(update={"qf_admin_database_url": admin_url, "app_secret_key": secret})
+
+
+# ------------------------------------------------------------------ pure helpers
+
+def test_embedded_uri_parsing_tcp_and_unix_socket():
+    tcp = bootstrap._superuser_parts("postgresql://postgres:@127.0.0.1:54321/postgres")
+    assert (tcp["host"], tcp["port"], tcp["user"]) == ("127.0.0.1", 54321, "postgres")
+
+    sock = bootstrap._superuser_parts("postgresql://postgres:@/postgres?host=/tmp/qf data/pg")
+    assert (sock["host"], sock["port"]) == ("/tmp/qf data/pg", 5432)
+
+
+def test_embedded_url_for_unix_socket_reaches_libpq_as_host_parameter():
+    from sqlalchemy.dialects.postgresql.psycopg import PGDialect_psycopg
+
+    url = bootstrap._url({"host": "/tmp/qf data/pg", "port": 5432}, "queryflow_reader", "p@ss/word", "university")
+    parsed = make_url(url)
+    assert parsed.database == "university"
+    assert parsed.username == "queryflow_reader"
+    assert parsed.password == "p@ss/word"
+    _, kwargs = PGDialect_psycopg().create_connect_args(parsed)
+    assert kwargs["host"] == "/tmp/qf data/pg"
+    assert str(kwargs["port"]) == "5432"
+    assert kwargs["dbname"] == "university"
+
+    tcp = make_url(bootstrap._url({"host": "127.0.0.1", "port": 5999}, "u", "p", "queryflow"))
+    assert (tcp.host, tcp.port, tcp.database) == ("127.0.0.1", 5999, "queryflow")
+
+
+def test_derived_role_passwords_are_stable_and_distinct():
+    reader = bootstrap.derived_role_password(SECRET, bootstrap.READER_ROLE)
+    writer = bootstrap.derived_role_password(SECRET, bootstrap.WRITER_ROLE)
+    assert reader == bootstrap.derived_role_password(SECRET, bootstrap.READER_ROLE)
+    assert reader != writer
+    assert reader != bootstrap.derived_role_password(SECRET + "x", bootstrap.READER_ROLE)
+    assert len(reader) >= 40 and SECRET not in reader
+
+
+def test_managed_mode_refuses_default_secret_and_bad_urls():
+    with pytest.raises(RuntimeError, match="APP_SECRET_KEY"):
+        bootstrap.provision_managed(_settings("postgresql://a:b@127.0.0.1:1/platform", DEFAULT_SECRET_KEY))
+    with pytest.raises(RuntimeError, match="user, a host and a database"):
+        bootstrap.provision_managed(_settings("postgresql://127.0.0.1:1/"))
+    with pytest.raises(RuntimeError, match="platform database"):
+        bootstrap.provision_managed(_settings("postgresql://a:b@127.0.0.1:1/university"))
+
+
+def test_managed_mode_reports_unreachable_server_without_leaking_the_password():
+    with pytest.raises(RuntimeError) as excinfo:
+        bootstrap.provision_managed(_settings("postgresql://admin:very-secret-pw@127.0.0.1:1/platform"))
+    assert "very-secret-pw" not in str(excinfo.value)
+    assert "provisioning failed" in str(excinfo.value)
+
+
+# ------------------------------------------------------------- real provisioning
+
+@pytest.fixture(scope="module")
+def cluster(tmp_path_factory):
+    import pgserver
+
+    server = pgserver.get_server(tmp_path_factory.mktemp("managed-pg") / "pg")
+    base = bootstrap._superuser_parts(server.get_uri())
+    with bootstrap._connect(base, "postgres") as su:
+        su.execute("CREATE ROLE qf_admin LOGIN NOSUPERUSER CREATEDB CREATEROLE PASSWORD 'admin-pw'")
+        su.execute("CREATE ROLE qf_limited LOGIN NOSUPERUSER CREATEDB NOCREATEROLE PASSWORD 'limited-pw'")
+        su.execute("CREATE DATABASE qf_platform OWNER qf_admin")
+        su.execute("CREATE DATABASE qf_limited_platform OWNER qf_limited")
+    try:
+        yield base
+    finally:
+        server.cleanup()
+
+
+def test_managed_provisioning_with_a_non_superuser_admin(cluster):
+    base = cluster
+
+    # 1. An admin role without CREATEROLE gets an actionable error (roles do not exist yet).
+    limited_url = bootstrap._url(base, "qf_limited", "limited-pw", "qf_limited_platform")
+    with pytest.raises(RuntimeError, match="CREATEROLE"):
+        bootstrap.provision_managed(_settings(limited_url))
+
+    # 2. CREATEDB + CREATEROLE is enough.
+    admin_url = bootstrap._url(base, "qf_admin", "admin-pw", "qf_platform")
+    urls = bootstrap.provision_managed(_settings(admin_url))
+    assert set(urls) == {"PLATFORM_DATABASE_URL", "TARGET_OWNER_URL", "TARGET_READER_URL", "TARGET_WRITER_URL"}
+    assert make_url(urls["PLATFORM_DATABASE_URL"]).database == "qf_platform"
+    for key in ("TARGET_OWNER_URL", "TARGET_READER_URL", "TARGET_WRITER_URL"):
+        assert make_url(urls[key]).database == "university"
+    assert make_url(urls["TARGET_READER_URL"]).username == "queryflow_reader"
+    assert make_url(urls["TARGET_WRITER_URL"]).username == "queryflow_writer"
+    assert make_url(urls["TARGET_OWNER_URL"]).username == "qf_admin"
+    assert make_url(urls["TARGET_READER_URL"]).password == bootstrap.derived_role_password(SECRET, "queryflow_reader")
+
+    # 3. Idempotent.
+    assert bootstrap.provision_managed(_settings(admin_url)) == urls
+
+    # 4. Target content and role attributes.
+    with psycopg.connect(_conninfo(urls["TARGET_OWNER_URL"]), autocommit=True) as owner:
+        assert owner.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()[0] is False
+        tables = {r[0] for r in owner.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
+        assert tables == {"departments", "students", "courses", "enrollments"}
+        assert owner.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'sandbox'").fetchone()
+        flags = owner.execute(
+            "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolinherit FROM pg_roles "
+            "WHERE rolname IN ('queryflow_reader', 'queryflow_writer') ORDER BY rolname"
+        ).fetchall()
+        assert flags == [("queryflow_reader", False, False, False, False),
+                         ("queryflow_writer", False, False, False, False)]
+        # Approved DDL path: the owner creates a sandbox table; default privileges cover it.
+        owner.execute("CREATE TABLE sandbox.managed_probe (id integer PRIMARY KEY, label text)")
+
+    # 5. Reader: SELECT only.
+    with psycopg.connect(_conninfo(urls["TARGET_READER_URL"]), autocommit=True) as reader:
+        assert reader.execute("SELECT count(*) FROM students").fetchone()[0] >= 40
+        assert reader.execute("SELECT count(*) FROM sandbox.managed_probe").fetchone()[0] == 0
+        assert reader.execute("SHOW default_transaction_read_only").fetchone()[0] == "on"
+        with pytest.raises(psycopg.Error):
+            reader.execute("UPDATE students SET cgpa = 0 WHERE student_id = 1")
+        reader.execute("SET default_transaction_read_only = off")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            reader.execute("UPDATE students SET cgpa = 0 WHERE student_id = 1")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            reader.execute("CREATE TABLE sandbox.nope (id integer)")
+
+    # 6. Writer: row changes, no DDL.
+    with psycopg.connect(_conninfo(urls["TARGET_WRITER_URL"]), autocommit=True) as writer:
+        writer.execute("INSERT INTO sandbox.managed_probe (id, label) VALUES (1, 'x')")
+        writer.execute("DELETE FROM sandbox.managed_probe WHERE id = 1")
+        for ddl in ("CREATE TABLE sandbox.nope (id integer)", "CREATE TABLE public.nope (id integer)",
+                    "DROP TABLE students", "TRUNCATE enrollments"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                writer.execute(ddl)
+
+    # 7. Neither target role can reach the platform database.
+    for key in ("TARGET_READER_URL", "TARGET_WRITER_URL"):
+        platform_as_role = make_url(urls[key]).set(database="qf_platform")
+        with pytest.raises(psycopg.OperationalError):
+            psycopg.connect(_conninfo(platform_as_role.render_as_string(hide_password=False)), connect_timeout=5).close()
+
+    with psycopg.connect(_conninfo(urls["TARGET_OWNER_URL"]), autocommit=True) as owner:
+        owner.execute("DROP TABLE sandbox.managed_probe")
