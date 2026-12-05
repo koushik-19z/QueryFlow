@@ -41,12 +41,16 @@ jobs:
       # No MODEL_* variables on purpose: the tests assert the default provider name and inject
       # fake providers themselves; nothing calls a real model (live tests need RUN_LIVE=1).
       PYTHONUTF8: "1"
-      QF_DATA_DIR: ${{ runner.temp }}/qf-data
     defaults:
       run:
         working-directory: services/api
     steps:
       - uses: actions/checkout@v4
+
+      # The runner context is not available in job-level env, so set the data dir here.
+      - name: Set data directory
+        shell: bash
+        run: echo "QF_DATA_DIR=${RUNNER_TEMP}/qf-data" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
         with:
