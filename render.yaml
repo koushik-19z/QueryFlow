@@ -1,0 +1,59 @@
+# Render Blueprint: one Docker web service + one managed PostgreSQL instance.
+#
+#   Render dashboard -> New -> Blueprint -> pick this repository.
+#   You are asked for MODEL_API_KEY once (sync: false); it is never stored in the repo.
+#
+# How the single PostgreSQL instance is used ("managed mode", docs/DEPLOYMENT.md):
+#   - the database Render creates becomes the QueryFlow platform database;
+#   - at startup the app creates a second database "university" in the same
+#     instance, loads infra/sql/*.sql into it, creates the queryflow_reader and
+#     queryflow_writer roles (passwords derived from APP_SECRET_KEY) and revokes
+#     their access to the platform database.
+#   This needs the Render database user to hold CREATEDB and CREATEROLE. If your
+#   plan does not grant them the app stops at startup with a message that says so;
+#   docs/DEPLOYMENT.md describes the fallback (explicit URLs).
+#
+# THIS IS A PROTOTYPE. Deploy it for demos with the seeded University data only.
+# Do not connect it to real data (docs/SECURITY.md, "Production readiness").
+
+databases:
+  - name: queryflow-db
+    databaseName: queryflow
+    user: queryflow_owner
+    plan: free                    # free databases are deleted by Render after a limited period; use a paid plan to keep data
+    postgresMajorVersion: "16"    # the version the test suite runs against
+
+services:
+  - type: web
+    name: queryflow
+    runtime: docker
+    plan: free                    # free web services have no persistent disk: uploaded images are lost on restart
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_SECRET_KEY
+        generateValue: true       # JWT signing key; also the source of the derived target-role passwords
+      - key: QF_EMBEDDED_PG
+        value: "0"
+      - key: QF_ADMIN_DATABASE_URL
+        fromDatabase:
+          name: queryflow-db
+          property: connectionString
+      # Seeds demo@queryflow.test / viewer@queryflow.test with the PUBLICLY DOCUMENTED
+      # demo passwords. Set to "0" before the first deploy if you do not want them.
+      - key: QF_SEED_DEMO
+        value: "1"
+      - key: MODEL_PROVIDER
+        value: gemini
+      - key: MODEL_API_KEY
+        sync: false               # entered in the dashboard; server-side only
+      - key: GEMINI_MODEL
+        value: gemini-flash-latest
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-flash-lite-latest
+      - key: LOG_LEVEL
+        value: INFO

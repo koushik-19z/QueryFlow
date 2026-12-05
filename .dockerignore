@@ -1,0 +1,49 @@
+# Keep the build context small and free of secrets and local state.
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# VCS / CI / editor
+.git
+.gitignore
+.github
+.vscode
+.idea
+.claude
+
+# Local data: embedded PostgreSQL, uploads, generated secrets
+.qf-data
+.qf-data-test
+**/uploads
+postgres_data
+.pgdata
+
+# Python
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+.venv
+venv
+**/.venv
+
+# Node
+**/node_modules
+apps/web/dist
+**/*.tsbuildinfo
+
+# Not needed inside the image
+docs
+evals
+services/api/tests
+infra/docker
+infra/scripts
+docker-compose.yml
+render.yaml
+README.md
+LICENSE
+**/*.log
+**/.DS_Store

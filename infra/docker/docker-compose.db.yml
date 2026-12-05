@@ -1,0 +1,57 @@
+# Databases only (plan Appendix A.1): run the API from source against real
+# PostgreSQL containers instead of the embedded PostgreSQL.
+#
+#   docker compose -f infra/docker/docker-compose.db.yml up -d
+#
+# Then start the API with explicit URLs (same LOCAL-ONLY placeholder passwords as
+# the root docker-compose.yml), for example in the repo-root .env:
+#
+#   QF_EMBEDDED_PG=0
+#   PLATFORM_DATABASE_URL=postgresql+psycopg://queryflow_owner:local-platform-only@127.0.0.1:5433/queryflow
+#   TARGET_OWNER_URL=postgresql+psycopg://db_owner:local-target-only@127.0.0.1:5434/university
+#   TARGET_READER_URL=postgresql+psycopg://queryflow_reader:replace-this-local-reader-password@127.0.0.1:5434/university
+#   TARGET_WRITER_URL=postgresql+psycopg://queryflow_writer:replace-this-local-writer-password@127.0.0.1:5434/university
+#
+# This file uses its own project name and volumes, so it does not share data
+# with the root docker-compose.yml (and both cannot bind ports 5433/5434 at once).
+
+name: queryflow-db
+
+services:
+  platform-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: queryflow
+      POSTGRES_USER: queryflow_owner
+      POSTGRES_PASSWORD: local-platform-only          # local placeholder
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - platform_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U queryflow_owner -d queryflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  university-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: university
+      POSTGRES_USER: db_owner
+      POSTGRES_PASSWORD: local-target-only            # local placeholder
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - university_data:/var/lib/postgresql/data
+      - ../sql/01-university.sql:/docker-entrypoint-initdb.d/01-university.sql:ro
+      - ../sql/02-roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U db_owner -d university"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  platform_data:
+  university_data:
