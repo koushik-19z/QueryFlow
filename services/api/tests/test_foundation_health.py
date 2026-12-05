@@ -27,7 +27,7 @@ def test_ready_reports_all_checks(client):
     from app.db import bootstrap
 
     assert checks["migrations"] == {"ok": True, "revision": bootstrap.head_revision()}
-    assert bootstrap.head_revision() == "0002_audit_seq_sandbox"
+    assert bootstrap.head_revision() == "0003_upload_content"
     assert set(checks["model"]) == {"configured", "provider"}
     assert checks["model"]["provider"] == "gemini"
 

@@ -170,6 +170,18 @@ second database, the roles and the demo accounts by itself. The details, the
 assumptions we could not test, and the steps for Railway, Fly.io and any other
 Docker host are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+### Vercel
+
+[`vercel.json`](vercel.json) puts the web app and the server in one Vercel
+project: Vercel serves the pages, and [`api/index.py`](api/index.py) runs the
+QueryFlow server as a Python Function. The database is a free Neon Postgres
+added from Vercel's Storage tab. In short: import the repository, keep
+**Root Directory** at the repository root (not `apps/web`), add Neon under
+**Storage** and connect it to the project, add `MODEL_API_KEY`, and redeploy.
+The click-by-click steps, the limits (4 MB uploads, slow first request after a
+pause) and a troubleshooting table are in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#vercel-one-project-free).
+
 ## Demo accounts
 
 These are created when `QF_SEED_DEMO=1` (the default). The passwords are public,
@@ -261,7 +273,7 @@ we wrote this, a free-tier key allowed about 20 requests per day on
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `APP_ENV` | `local` | `local`, `test` or `production`. Production refuses the default secret key. |
-| `APP_SECRET_KEY` | unset | Signs session tokens and protects stored secret references. If it is unset or a known placeholder, embedded mode and Docker Compose generate a random key once and keep it in `<QF_DATA_DIR>/app_secret.key`. `APP_ENV=production` and managed mode (`QF_ADMIN_DATABASE_URL`) need a real value. |
+| `APP_SECRET_KEY` | unset | Signs session tokens and protects stored secret references. If it is unset or a known placeholder, embedded mode and Docker Compose generate a random key once and keep it in `<QF_DATA_DIR>/app_secret.key`. `APP_ENV=production` and managed mode (`QF_ADMIN_DATABASE_URL`) need a real value; on a serverless host (Vercel) an unset key is derived from the database password instead. |
 | `APP_HOST` / `APP_PORT` | `127.0.0.1` / `8000` | Bind address for `infra/scripts/run_local.py` |
 | `PORT` | `8000` | Listen port of the Docker image only |
 | `JWT_ACCESS_TTL_MIN` | `720` | Session lifetime in minutes |
@@ -269,13 +281,15 @@ we wrote this, a free-tier key allowed about 20 requests per day on
 | `LOG_LEVEL` | `INFO` | JSON-lines logs with secret redaction |
 | `WEB_DIST_DIR` | `<repo>/apps/web/dist` | Built web app served at `/` |
 | `QF_EMBEDDED_PG` | `0` (`1` in `.env.example`) | `1` starts the embedded PostgreSQL and sets everything up |
-| `QF_DATA_DIR` | `<repo>/.qf-data` | Embedded PostgreSQL data, generated local secrets, default upload folder |
+| `QF_DATA_DIR` | `<repo>/.qf-data` (the temp folder on serverless hosts) | Embedded PostgreSQL data, generated local secrets, default upload folder |
 | `QF_SEED_DEMO` | `1` | Create the demo accounts and "Demo Workspace" when missing |
 | `PLATFORM_DATABASE_URL` | none | Explicit mode: platform database |
 | `TARGET_READER_URL` | none | Explicit mode: target as `queryflow_reader` |
 | `TARGET_WRITER_URL` | none | Explicit mode: target as `queryflow_writer` |
 | `TARGET_OWNER_URL` | none | Explicit mode: target as the owner role |
-| `QF_ADMIN_DATABASE_URL` | none | Managed mode: one PostgreSQL instance; roles and the `university` database are created at startup ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)) |
+| `QF_ADMIN_DATABASE_URL` | none | Managed mode: one PostgreSQL instance; roles and the `university` database are created at startup ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). When it and `PLATFORM_DATABASE_URL` are unset and `QF_EMBEDDED_PG` is off, `DATABASE_URL_UNPOOLED`, `POSTGRES_URL_NON_POOLING`, `DATABASE_URL` or `POSTGRES_URL` (the first one set) is used instead |
+| `QF_SERVERLESS` | on when `VERCEL` is set | Serverless host: files under the temp folder, uploads capped at 4 MB, no connection pool, embedded PostgreSQL off |
+| `STORE_UPLOADS_IN_DB` | on for serverless, else off | Also keep uploaded pictures and staged imports in the platform database, so any server instance can read them |
 | `MODEL_PROVIDER` | `gemini` | `gemini` or `mock` |
 | `MODEL_API_KEY` | empty | Key for the query assistant service, kept on the server only |
 | `GEMINI_MODEL` | `gemini-flash-latest` | Model used for questions and explanations |
@@ -284,7 +298,7 @@ we wrote this, a free-tier key allowed about 20 requests per day on
 | `GEMINI_API_BASE` | `https://generativelanguage.googleapis.com/v1beta` | REST base URL |
 | `MODEL_TIMEOUT_S` | `90` | Timeout per call to the service |
 | `AI_RATE_LIMIT_PER_MIN` | `30` | Per-user limit per minute for the question, explanation and image routes |
-| `UPLOAD_MAX_MB` | `10` | Image upload size limit |
+| `UPLOAD_MAX_MB` | `10` (at most `4` on serverless hosts) | Image upload size limit |
 | `UPLOAD_MAX_PIXELS` | `40000000` | Decoded pixel limit |
 | `UPLOAD_DIR` | `<QF_DATA_DIR>/uploads` | Private upload folder |
 | `RETAIN_UPLOADS_DAYS` | `30` | How long uploaded images stay readable |
@@ -297,7 +311,7 @@ we wrote this, a free-tier key allowed about 20 requests per day on
 | `SQL_MAX_QUERY_CHARS` | `20000` | Maximum SQL text length |
 | `TABLE_PAGE_SIZE_MAX` | `200` | Page size limit in the table browser |
 | `EXPORT_MAX_ROWS` | `5000` | Row limit for table CSV export |
-| `IMPORT_MAX_MB` | `5` | CSV / XLSX upload size limit |
+| `IMPORT_MAX_MB` | `5` (at most `4` on serverless hosts) | CSV / XLSX upload size limit |
 | `IMPORT_MAX_ROWS` | `5000` | Rows per import |
 
 The API picks one of three database modes, in this order:
@@ -396,7 +410,8 @@ infra/scripts/       run_local.py (start), start.ps1 / dev.ps1 (Windows wrappers
 infra/docker/        compose file with only the databases
 docs/                API contract, architecture, deployment, security, ADR
 evals/               question-to-SQL benchmark fixtures, runner and report
-Dockerfile, docker-compose.yml, render.yaml, .github/workflows/ci.yml
+api/index.py         Vercel entry point (runs services/api as a Python Function)
+Dockerfile, docker-compose.yml, render.yaml, vercel.json, requirements.txt (Vercel only), .github/workflows/ci.yml
 ```
 
 The stack is React 18, TypeScript, Vite 5, Tailwind CSS, Monaco, @xyflow/react,

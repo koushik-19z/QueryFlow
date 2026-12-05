@@ -114,7 +114,13 @@ export function guidanceFor(error: unknown): { guidance?: string; action?: Messa
       return { guidance: "We couldn't write an explanation this time. Your SQL is not affected. Try again in a moment, or use Check and Explain plan." };
     case "NETWORK_ERROR":
     case "API_UNAVAILABLE":
+    case "SERVER_UNREACHABLE":
       return { guidance: "The QueryFlow server could not be reached. Check that it is running, then try again." };
+    case "SERVER_TIMEOUT":
+      return { guidance: "The server took too long to answer. Read queries change nothing, so it is safe to try again." };
+    case "SERVICE_NOT_CONFIGURED":
+    case "SERVICE_UNAVAILABLE":
+      return { guidance: "QueryFlow's own database isn't ready on this server. Try again in a moment; if it keeps happening, the site needs to be set up." };
     default:
       return {};
   }

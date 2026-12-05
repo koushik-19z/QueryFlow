@@ -1,0 +1,23 @@
+# Python packages for the Vercel deployment only (api/index.py; see docs/DEPLOYMENT.md, "Vercel").
+# Local development, CI, Docker and Render use services/api/requirements.txt.
+#
+# Same pins as services/api/requirements.txt minus the local/test tools: pgserver (bundles a whole
+# PostgreSQL), pytest, pytest-asyncio, ruff, and uvicorn (Vercel brings its own server).
+# services/api/tests/test_deploy_vercel.py checks that the two files stay in step.
+fastapi==0.165.1
+starlette==1.10.0
+python-multipart==0.0.34
+opentelemetry-api==1.46.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
+SQLAlchemy==2.1.9
+alembic==1.20.1
+psycopg[binary]==3.3.9
+sqlglot==30.38.0
+bcrypt==5.1.0
+PyJWT==2.15.1
+cryptography==46.0.3
+httpx==0.29.0
+pillow==13.0.0
+openpyxl==3.1.5

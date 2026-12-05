@@ -204,6 +204,8 @@ def purge_expired(db: Session, workspace_id: str) -> int:
     ).scalars().all()
     removed = 0
     for asset in rows:
+        if asset.content is not None:
+            asset.content = None
         try:
             path = path_for(asset.object_key)
         except AppError:
@@ -212,6 +214,18 @@ def purge_expired(db: Session, workspace_id: str) -> int:
             delete_object(asset.object_key)
             removed += 1
     return removed
+
+
+def read_stored_image(asset: UploadedAsset) -> bytes | None:
+    """The stored PNG: from disk, else from the database copy (another server instance
+    may have handled the upload). None when neither exists."""
+    try:
+        path = path_for(asset.object_key)
+        if path.is_file():
+            return path.read_bytes()
+    except (AppError, OSError):
+        pass
+    return asset.content
 
 
 def asset_to_dict(asset: UploadedAsset) -> dict:
@@ -268,7 +282,7 @@ def analyze_image(db: Session, ctx: ConnectionContext, *, file_name: str | None,
         workspace_id=ctx.workspace_id, uploaded_by=ctx.user.id, kind="image", object_key=object_key, file_name=name,
         file_type="image/png", size_bytes=len(image.data), width=image.width, height=image.height,
         checksum=image.checksum, retention_until=now + timedelta(days=max(1, settings.retain_uploads_days)),
-        created_at=now,
+        created_at=now, content=image.data if settings.store_uploads_in_db else None,
     )
     db.add(asset)
     db.flush()
@@ -334,5 +348,6 @@ def analyze_image(db: Session, ctx: ConnectionContext, *, file_name: str | None,
 
 __all__ = [
     "ValidatedImage", "validate_image", "sniff_image_type", "analyze_image", "asset_to_dict", "read_asset_content",
-    "path_for", "store_image", "delete_object", "purge_expired", "safe_file_name", "ALLOWED_FORMATS",
+    "path_for", "store_image", "read_stored_image", "delete_object", "purge_expired", "safe_file_name",
+    "ALLOWED_FORMATS",
 ]

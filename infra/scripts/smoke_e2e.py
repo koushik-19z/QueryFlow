@@ -32,6 +32,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 
@@ -83,6 +84,26 @@ DUMP: dict[str, Any] = {}
 # --------------------------------------------------------------------------- secrets
 
 
+def _managed_role_passwords(admin_url: str) -> dict[str, str]:
+    """queryflow_reader / queryflow_writer passwords that managed mode derives from ``admin_url``
+    (same code as the server). Empty when the API package cannot be imported."""
+    api_dir = str(REPO_ROOT / "services" / "api")
+    if api_dir not in sys.path:
+        sys.path.insert(0, api_dir)
+    try:
+        from app.db import bootstrap  # noqa: PLC0415 - optional, only for the secret scan
+    except Exception:  # noqa: BLE001
+        return {}
+    try:
+        parsed = bootstrap.parse_admin_url(admin_url)
+    except Exception:  # noqa: BLE001
+        return {}
+    key = bootstrap.role_password_key(parsed, os.environ.get("APP_SECRET_KEY", ""))
+    if not key:
+        return {}
+    return {role: bootstrap.derived_role_password(key, role) for role in (bootstrap.READER_ROLE, bootstrap.WRITER_ROLE)}
+
+
 def load_secrets(data_dir: Path) -> dict[str, str]:
     """name -> secret value that must never appear in any output. Values are never printed."""
     found: dict[str, str] = {}
@@ -107,6 +128,17 @@ def load_secrets(data_dir: Path) -> dict[str, str]:
                 password = credentials.split(":", 1)[1]
                 if len(password) >= 8:
                     found[f"{key}.password"] = password
+    # Managed mode (Render, Vercel): no secrets.json. The admin URL comes from QF_ADMIN_DATABASE_URL
+    # or a platform-injected variable; the reader/writer passwords are derived from it.
+    for key in ("QF_ADMIN_DATABASE_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING", "DATABASE_URL", "POSTGRES_URL"):
+        value = os.environ.get(key) or env_values.get(key) or ""
+        if "@" not in value or "://" not in value:
+            continue
+        credentials = value.split("://", 1)[1].split("@", 1)[0]
+        password = unquote(credentials.split(":", 1)[1]) if ":" in credentials else ""
+        if len(password) >= 8:
+            found[f"{key}.password"] = password
+            found.update({f"{key}:{name}": secret for name, secret in _managed_role_passwords(value).items()})
     secrets_file = data_dir / "secrets.json"
     if secrets_file.is_file():
         try:
@@ -331,13 +363,18 @@ def pick_connection(client: Client) -> None:
     client.connection_id = demo[0]["id"] if demo else ""
 
 
-def sec_health_and_spa(anon: Client) -> None:
+def sec_health_and_spa(anon: Client, serverless: bool = False) -> None:
     R.section("health + SPA")
     body = expect("GET /health", anon.get("/health", auth=False), 200, dump="health")
     has_keys("health shape", body, "status service version env time")
     body = expect("GET /health/ready", anon.get("/health/ready", auth=False), 200, dump="ready")
     R.check("ready: status ready + checks", isinstance(body, dict) and body.get("status") == "ready"
             and all(k in body.get("checks", {}) for k in ("platform_db", "target_db", "migrations", "model")), str(body)[:300])
+    expect("unknown API route -> 404 envelope", anon.get("/no-such-route", auth=False), 404, "NOT_FOUND")
+    if serverless:
+        # Vercel: the static layer serves the web app (vercel.json); the function serves /api only.
+        R.skip("GET / serves the SPA, deep links, assets", "--serverless: the host serves the web app")
+        return
     root = anon.request("GET", "/", auth=False, absolute=True)
     is_spa = root.status_code == 200 and "<div id=\"root\"" in root.text
     if not R.check("GET / serves the SPA", is_spa, brief(root)):
@@ -354,7 +391,6 @@ def sec_health_and_spa(anon: Client) -> None:
         R.check(f"asset {asset.split('/')[-1]} is served", response.status_code == 200 and len(response.content) > 100, brief(response))
     missing = anon.request("GET", "/assets/does-not-exist.js", auth=False, absolute=True)
     R.check("missing asset is a 404, not index.html", missing.status_code == 404, brief(missing))
-    expect("unknown API route -> 404 envelope", anon.get("/no-such-route", auth=False), 404, "NOT_FOUND")
     traversal = anon.request("GET", "/..%2f..%2f.env", auth=False, absolute=True)
     R.check("path traversal does not leak .env", "MODEL_API_KEY" not in traversal.text, "leaked .env")
 
@@ -1342,6 +1378,8 @@ def main() -> int:
     parser.add_argument("--log", action="append", default=[], help="server log file to scan for secrets (repeatable)")
     parser.add_argument("--data-dir", default=os.environ.get("QF_DATA_DIR") or str(REPO_ROOT / ".qf-data"), help="embedded data dir (secrets.json is read for the scan)")
     parser.add_argument("--dump", default=None, help="write sample response bodies to this JSON file (contract audit)")
+    parser.add_argument("--serverless", action="store_true",
+                        help="the server is the Vercel function (api/index.py): it serves /api only, so skip the web-app checks")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1353,7 +1391,7 @@ def main() -> int:
     created: list[str] = []
     try:
         clients = sec_auth(args.base, scanner)
-        sec_health_and_spa(clients["anon"])
+        sec_health_and_spa(clients["anon"], serverless=args.serverless)
         sec_workspaces(clients)
         sec_connections(clients)
         sec_sql(clients, runs)

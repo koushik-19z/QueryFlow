@@ -20,6 +20,7 @@ import json
 import os
 import secrets
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
@@ -29,7 +30,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import API_ROOT, PLACEHOLDER_SECRET_KEYS, Settings, get_settings
-from app.core.logging import get_logger, register_secret
+from app.core.logging import get_logger, redact, register_secret
 from app.core.security import hash_password
 from app.db import session as platform_session
 from app.db import targets
@@ -55,6 +56,24 @@ DEMO_WORKSPACE_NAME = "Demo Workspace"
 _lock = threading.Lock()
 _pg_server = None  # keeps the pgserver handle (and therefore the server) alive
 _bootstrapped = False
+
+# Lazy start-up (ensure_bootstrapped): some hosts do not deliver ASGI lifespan events, and a
+# failed start must not take the whole process down. After a failure the next request retries
+# once this many seconds have passed.
+RETRY_AFTER_FAILURE_S = 10.0
+_ensure_lock = threading.Lock()
+_failure: dict | None = None
+
+
+class BootstrapConfigError(RuntimeError):
+    """The deployment is not configured (or not permitted) to run QueryFlow. The message is
+    meant for whoever deploys the app and never contains a password. ``reason`` tells the web
+    app which plain explanation to show: "no_database" (nothing connected yet), "secret_key"
+    (APP_SECRET_KEY missing) or "setup" (anything else the owner has to fix)."""
+
+    def __init__(self, message: str, *, reason: str = "setup") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 # --------------------------------------------------------------------------- #
@@ -308,6 +327,71 @@ def derived_role_password(secret_key: str, role: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
+def role_password_key(admin_url, app_secret_key: str) -> str:
+    """Key the reader/writer role passwords are derived from: the admin database password when
+    it is long enough, else APP_SECRET_KEY. Every deployment that shares the database (Vercel
+    Production and Preview, two Render services) then sets the same role passwords, even when
+    their APP_SECRET_KEY values differ; with a per-deployment key each cold start would reset the
+    passwords and lock the other deployment's connections out. Knowing the admin password
+    already grants full access, so this adds no exposure."""
+    password = admin_url.password or ""
+    if len(password) >= 12:
+        return f"admin-password:{admin_url.username or ''}:{password}"
+    return app_secret_key
+
+
+def derived_app_secret(admin_database_url: str) -> str | None:
+    """A stable signing key derived from the database password in the admin URL, for
+    serverless hosts where APP_SECRET_KEY was not set. Every instance derives the same
+    value, and nobody can derive it without the database password (which already grants
+    full access). Rotating the database password rotates the key (everyone signs in again).
+    Returns None when the URL carries no usable password."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        url = make_url(platform_session.normalize_db_url(admin_database_url))
+    except Exception:  # noqa: BLE001 - never echo the URL
+        return None
+    password = url.password or ""
+    if len(password) < 12:
+        return None
+    digest = hmac.new(
+        password.encode("utf-8"), f"queryflow/app-secret/{url.username or ''}/v1".encode(), hashlib.sha256
+    ).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def managed_urls(admin_url, passwords: dict[str, str]) -> dict[str, str]:
+    """The four application URLs derived from the managed-mode admin URL (a SQLAlchemy
+    URL). Only user, password and database name change: host, port and the query string
+    (sslmode, channel_binding, options, ...) are kept for every URL."""
+    target_url = admin_url.set(database=TARGET_DB)
+
+    def app_url(url) -> str:
+        return url.set(drivername="postgresql+psycopg").render_as_string(hide_password=False)
+
+    return {
+        "PLATFORM_DATABASE_URL": app_url(admin_url),
+        "TARGET_OWNER_URL": app_url(target_url),
+        "TARGET_READER_URL": app_url(target_url.set(username=READER_ROLE, password=passwords[READER_ROLE])),
+        "TARGET_WRITER_URL": app_url(target_url.set(username=WRITER_ROLE, password=passwords[WRITER_ROLE])),
+    }
+
+
+def parse_admin_url(raw: str):
+    """QF_ADMIN_DATABASE_URL -> SQLAlchemy URL (psycopg driver, Neon pooled host switched to
+    the direct host). Raises BootstrapConfigError; never echoes the URL."""
+    from sqlalchemy.engine import make_url
+
+    try:
+        admin_url = make_url(platform_session.normalize_db_url(platform_session.unpooled_neon_url(raw)))
+    except Exception:  # noqa: BLE001 - never echo the URL (it holds a password)
+        raise BootstrapConfigError("QF_ADMIN_DATABASE_URL is not a valid PostgreSQL URL.") from None
+    if not admin_url.drivername.startswith("postgresql"):
+        raise BootstrapConfigError("QF_ADMIN_DATABASE_URL is not a valid PostgreSQL URL.")
+    return admin_url
+
+
 def provision_managed(settings: Settings) -> dict[str, str]:
     """Provisions QueryFlow inside ONE PostgreSQL instance reachable through
     ``QF_ADMIN_DATABASE_URL`` (a non-superuser role with CREATEDB + CREATEROLE is
@@ -317,34 +401,32 @@ def provision_managed(settings: Settings) -> dict[str, str]:
     - Database "university" is created when missing and ``infra/sql/*.sql`` is
       applied to it as the admin role (which therefore is the target owner).
     - ``queryflow_reader`` / ``queryflow_writer`` are created when missing; their
-      passwords are derived from APP_SECRET_KEY and re-applied on every start.
+      passwords are derived from the admin password (or APP_SECRET_KEY when that password
+      is short, see role_password_key) and re-applied on every start.
     - CONNECT on the platform database is revoked from PUBLIC and the result is
       verified: the target roles must not be able to reach platform data.
 
     Idempotent and serialised with an advisory lock. Returns the four URLs; the
     caller decides where to apply them. Raises RuntimeError with an actionable
     message when the admin role lacks a privilege."""
-    from sqlalchemy.engine import make_url
-
     if settings.app_secret_key in PLACEHOLDER_SECRET_KEYS:
-        raise RuntimeError(
+        raise BootstrapConfigError(
             "QF_ADMIN_DATABASE_URL requires APP_SECRET_KEY to be set to a private value "
-            "(the target role passwords are derived from it)."
+            "(it signs sign-in tokens on every instance).",
+            reason="secret_key",
         )
-    try:
-        admin_url = make_url(platform_session.normalize_db_url(settings.qf_admin_database_url))
-    except Exception:  # noqa: BLE001 - never echo the URL (it holds a password)
-        raise RuntimeError("QF_ADMIN_DATABASE_URL is not a valid PostgreSQL URL.") from None
+    admin_url = parse_admin_url(settings.qf_admin_database_url)
     platform_db = admin_url.database
     if not platform_db or not admin_url.username or not admin_url.host:
-        raise RuntimeError("QF_ADMIN_DATABASE_URL must include a user, a host and a database name.")
+        raise BootstrapConfigError("QF_ADMIN_DATABASE_URL must include a user, a host and a database name.")
     if platform_db == TARGET_DB:
-        raise RuntimeError(
+        raise BootstrapConfigError(
             f'QF_ADMIN_DATABASE_URL must point at the platform database, not at "{TARGET_DB}" '
             "(that name is reserved for the demo target database created next to it)."
         )
     register_secret(admin_url.password or "")
-    passwords = {role: derived_role_password(settings.app_secret_key, role) for role in (READER_ROLE, WRITER_ROLE)}
+    passwords = {role: derived_role_password(role_password_key(admin_url, settings.app_secret_key), role)
+                 for role in (READER_ROLE, WRITER_ROLE)}
     for value in passwords.values():
         register_secret(value)
 
@@ -355,7 +437,9 @@ def provision_managed(settings: Settings) -> dict[str, str]:
 
     def connect(url) -> psycopg.Connection:
         return psycopg.connect(
-            conninfo(url), autocommit=True, connect_timeout=15, application_name="queryflow-bootstrap"
+            # 10 s covers a Neon compute waking from suspend (usually well under a second to a few
+            # seconds) without holding the first request for long when the database is truly gone.
+            conninfo(url), autocommit=True, connect_timeout=10, application_name="queryflow-bootstrap"
         )
 
     log.info("provisioning managed PostgreSQL (platform database %s, target database %s)", platform_db, TARGET_DB)
@@ -376,7 +460,7 @@ def provision_managed(settings: Settings) -> dict[str, str]:
                     _set_role_password(admin, role, password)
                     continue
                 if not (is_super or can_createrole):
-                    raise RuntimeError(
+                    raise BootstrapConfigError(
                         f"The role in QF_ADMIN_DATABASE_URL cannot create the role {role} (it lacks CREATEROLE). "
                         "Create the roles yourself with infra/sql/02-roles.sql and set the four explicit "
                         "database URLs instead (see docs/DEPLOYMENT.md)."
@@ -390,7 +474,7 @@ def provision_managed(settings: Settings) -> dict[str, str]:
             has_target = admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TARGET_DB,)).fetchone()
             if not has_target:
                 if not (is_super or can_createdb):
-                    raise RuntimeError(
+                    raise BootstrapConfigError(
                         f'The role in QF_ADMIN_DATABASE_URL cannot create the database "{TARGET_DB}" (it lacks '
                         "CREATEDB). Create that database for this role, or set the four explicit database URLs "
                         "(see docs/DEPLOYMENT.md)."
@@ -419,26 +503,20 @@ def provision_managed(settings: Settings) -> dict[str, str]:
                     "SELECT has_database_privilege(%s, %s, 'CONNECT')", (role, platform_db)
                 ).fetchone()[0]
                 if reachable:
-                    raise RuntimeError(
+                    raise BootstrapConfigError(
                         f"Refusing to start: {role} can still connect to the platform database. The role in "
                         "QF_ADMIN_DATABASE_URL must own that database so CONNECT can be revoked from PUBLIC."
                     )
     except psycopg.Error as exc:
         # The message can never contain a password: statements are not echoed and the
         # connection string is not part of psycopg's server error text.
-        detail = (exc.diag.message_primary if exc.diag else None) or type(exc).__name__
+        detail = (exc.diag.message_primary if exc.diag else None) or redact(
+            (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+        )[:300]
         raise RuntimeError(f"Managed PostgreSQL provisioning failed ({type(exc).__name__}): {detail}") from None
 
-    def app_url(url) -> str:
-        return url.set(drivername="postgresql+psycopg").render_as_string(hide_password=False)
-
     log.info("managed PostgreSQL ready")
-    return {
-        "PLATFORM_DATABASE_URL": app_url(admin_url),
-        "TARGET_OWNER_URL": app_url(target_url),
-        "TARGET_READER_URL": app_url(target_url.set(username=READER_ROLE, password=passwords[READER_ROLE])),
-        "TARGET_WRITER_URL": app_url(target_url.set(username=WRITER_ROLE, password=passwords[WRITER_ROLE])),
-    }
+    return managed_urls(admin_url, passwords)
 
 
 # --------------------------------------------------------------------------- #
@@ -453,8 +531,24 @@ def alembic_config():
     return cfg
 
 
+def _revision_is_known(cfg, revision: str | None) -> bool:
+    from alembic.script import ScriptDirectory
+
+    if revision is None:
+        return True
+    try:
+        return ScriptDirectory.from_config(cfg).get_revision(revision) is not None
+    except Exception:  # noqa: BLE001 - alembic raises various "can't locate revision" errors
+        return False
+
+
 def run_migrations() -> str | None:
-    """``alembic upgrade head`` on the platform database. Returns the revision."""
+    """``alembic upgrade head`` on the platform database. Returns the revision.
+
+    When the database is already at a revision this code does not know (a newer deployment,
+    for example a Vercel Preview sharing the database, migrated it), the upgrade is skipped
+    with a warning instead of failing: an older deployment or an Instant Rollback keeps
+    serving rather than answering 503 on every request."""
     from alembic import command
 
     engine = platform_session.get_engine()
@@ -463,6 +557,15 @@ def run_migrations() -> str | None:
         conn.execute(text("SELECT pg_advisory_lock(:id)"), {"id": MIGRATION_LOCK_ID})
         conn.commit()
         try:
+            exists = conn.execute(text("SELECT to_regclass('alembic_version')")).scalar()
+            found = conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar() if exists else None
+            conn.commit()
+            if not _revision_is_known(cfg, found):
+                log.warning(
+                    "platform database is at revision %s, which this version does not know (a newer "
+                    "deployment migrated it); skipping migrations", found,
+                )
+                return found
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")
             conn.commit()
@@ -553,8 +656,12 @@ def bootstrap(*, force: bool = False) -> None:
         register_secret(settings.model_api_key)
         register_secret(settings.app_secret_key)
 
+        if settings.qf_serverless:
+            _check_serverless_config(settings)
         if settings.is_production and settings.app_secret_key in PLACEHOLDER_SECRET_KEYS:
-            raise RuntimeError("APP_SECRET_KEY must be set to a private value when APP_ENV=production.")
+            raise BootstrapConfigError(
+                "APP_SECRET_KEY must be set to a private value when APP_ENV=production.", reason="secret_key"
+            )
         if (not settings.qf_embedded_pg and not settings.qf_admin_database_url
                 and settings.app_secret_key in PLACEHOLDER_SECRET_KEYS):
             # Explicit database URLs (Docker Compose) with the placeholder key from the repository:
@@ -582,7 +689,7 @@ def bootstrap(*, force: bool = False) -> None:
                 if not getattr(settings, key.lower())
             ]
             if missing:
-                raise RuntimeError(
+                raise BootstrapConfigError(
                     "Database configuration is incomplete. Set QF_EMBEDDED_PG=1 for the embedded "
                     "local database, QF_ADMIN_DATABASE_URL for a managed instance, or provide: "
                     + ", ".join(missing)
@@ -602,10 +709,103 @@ def bootstrap(*, force: bool = False) -> None:
         _bootstrapped = True
 
 
+def _check_serverless_config(settings: Settings) -> None:
+    """Serverless hosts (Vercel): a database must come from the platform, and the signing
+    key must be the same on every instance (a key generated per instance would sign people
+    out at random)."""
+    explicit = all(
+        getattr(settings, key)
+        for key in ("platform_database_url", "target_reader_url", "target_writer_url", "target_owner_url")
+    )
+    if not settings.qf_admin_database_url and not explicit:
+        raise BootstrapConfigError(
+            "No database is connected to this deployment. On Vercel: open the project, go to Storage, "
+            "add a Neon Postgres database, connect it to this project, then redeploy "
+            "(docs/DEPLOYMENT.md, \"Vercel\").",
+            reason="no_database",
+        )
+    if settings.app_secret_key in PLACEHOLDER_SECRET_KEYS:
+        derived = derived_app_secret(settings.qf_admin_database_url) if settings.qf_admin_database_url else None
+        if not derived:
+            raise BootstrapConfigError(
+                "APP_SECRET_KEY is not set. Add it under Settings > Environment Variables (a long random "
+                "value), then redeploy.",
+                reason="secret_key",
+            )
+        settings.app_secret_key = derived
+        os.environ["APP_SECRET_KEY"] = derived
+        register_secret(derived)
+        log.warning(
+            "APP_SECRET_KEY is not set; using a key derived from the database password. Changing that "
+            "password signs everyone out. Set APP_SECRET_KEY to a private value to avoid this."
+        )
+
+
+def bootstrap_failure() -> dict | None:
+    """The last start-up failure ({"code", "message", "hint", "retry_after_s"}) or None."""
+    failure = _failure
+    if failure is None:
+        return None
+    remaining = max(1, int(round(RETRY_AFTER_FAILURE_S - (time.monotonic() - failure["at"]))))
+    return {k: v for k, v in failure.items() if k != "at"} | {"retry_after_s": remaining}
+
+
+def is_ready() -> bool:
+    return _bootstrapped
+
+
+def _describe_failure(exc: BaseException) -> dict:
+    if isinstance(exc, BootstrapConfigError):
+        return {
+            "code": "SERVICE_NOT_CONFIGURED",
+            "message": "QueryFlow's database isn't set up on this server yet, so nobody can sign in. "
+                       "Whoever runs this site needs to finish the setup.",
+            "hint": redact(str(exc))[:600],
+            "reason": getattr(exc, "reason", "setup"),
+            "at": time.monotonic(),
+        }
+    # Anything else (database asleep or unreachable, a failed migration...) may be temporary.
+    hint = redact(str(exc).strip().splitlines()[0])[:300] if isinstance(exc, RuntimeError) and str(exc).strip() \
+        else type(exc).__name__
+    return {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "QueryFlow couldn't connect to its database. It tries again automatically; "
+                   "wait a few seconds and try again.",
+        "hint": hint,
+        "at": time.monotonic(),
+    }
+
+
+def ensure_bootstrapped() -> dict | None:
+    """Runs bootstrap() once per process, from the lifespan or lazily from the first API
+    request (for hosts that do not send lifespan events). Never raises: returns None when
+    ready, else the failure (see bootstrap_failure). A failure is retried by the first call
+    made RETRY_AFTER_FAILURE_S seconds later, so a database that was still waking up does
+    not leave the instance broken. Thread-safe."""
+    global _failure
+
+    if _bootstrapped:
+        return None
+    with _ensure_lock:
+        if _bootstrapped:
+            return None
+        if _failure is not None and time.monotonic() - _failure["at"] < RETRY_AFTER_FAILURE_S:
+            return bootstrap_failure()
+        try:
+            bootstrap()
+        except Exception as exc:  # noqa: BLE001 - reported to clients as a 503 envelope
+            _failure = _describe_failure(exc)
+            log.error("QueryFlow could not start (%s): %s", _failure["code"], _failure["hint"])
+            return bootstrap_failure()
+        _failure = None
+        return None
+
+
 def shutdown() -> None:
-    global _bootstrapped
+    global _bootstrapped, _failure
     with _lock:
         targets.dispose_target_engines()
         platform_session.dispose_engine()
         stop_embedded()
         _bootstrapped = False
+        _failure = None

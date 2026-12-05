@@ -77,36 +77,69 @@ function buildUrl(path: string, params?: QueryParams): string {
   return qs ? `${url}?${qs}` : url;
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
-  let code = "HTTP_ERROR";
-  let message = `Request failed (${response.status}).`;
-  let details: Record<string, unknown> = {};
+/** Codes the client produces itself when the answer did not come from the QueryFlow server. */
+export const SERVER_UNREACHABLE = "SERVER_UNREACHABLE";
+export const SERVER_TIMEOUT = "SERVER_TIMEOUT";
+
+const UNREACHABLE_HERE =
+  "QueryFlow can't reach its server at this address. The page opened, but the part of QueryFlow that signs you in and runs queries isn't answering here.";
+const UNREACHABLE_NOW = "QueryFlow can't reach its server right now. It may be starting up or having a problem. Wait a moment and try again.";
+const UNREACHABLE_OFFLINE = "QueryFlow's server didn't answer. Check your connection, or the server may be restarting. Try again in a moment.";
+
+function pathOf(url: string): string {
+  return url.split("?")[0];
+}
+
+/**
+ * The QueryFlow server always answers errors with {"error": {"code", "message", "details"}}.
+ * Anything else (a hosting provider's "page not found", a proxy error page, an HTML page)
+ * means the request never reached QueryFlow.
+ */
+function envelopeOf(text: string, response: Response): { code: string; message: string; details: Record<string, unknown> } | null {
+  if (response.headers.get("x-vercel-error")) return null; // answered by the host, not by QueryFlow
+  if (!text) return null;
+  let body: unknown;
   try {
-    const text = await response.text();
-    if (text) {
-      const body: unknown = JSON.parse(text);
-      if (body && typeof body === "object" && "error" in body) {
-        const err = (body as { error: { code?: unknown; message?: unknown; details?: unknown } }).error;
-        if (err && typeof err === "object") {
-          if (typeof err.code === "string") code = err.code;
-          if (typeof err.message === "string") message = err.message;
-          if (err.details && typeof err.details === "object") details = err.details as Record<string, unknown>;
-        }
-      }
-    }
+    body = JSON.parse(text);
   } catch {
-    // Non-JSON error body (for example a proxy error page): keep the generic message.
+    return null;
   }
-  if (code === "HTTP_ERROR") {
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      code = "API_UNAVAILABLE";
-      message = "The QueryFlow API is not reachable right now. Check that the server is running and try again.";
-    } else if (response.status === 401) {
-      code = "UNAUTHENTICATED";
-      message = "Your session has expired. Please sign in again.";
-    }
+  if (!body || typeof body !== "object" || !("error" in body)) return null;
+  const err = (body as { error: unknown }).error;
+  if (!err || typeof err !== "object") return null;
+  const { code, message, details } = err as { code?: unknown; message?: unknown; details?: unknown };
+  if (typeof code !== "string" || typeof message !== "string" || !details || typeof details !== "object" || Array.isArray(details)) return null;
+  return { code, message, details: details as Record<string, unknown> };
+}
+
+/** An error for a response that did not come from the QueryFlow server. */
+export function notFromServer(status: number, url: string, hostError?: string | null): ApiError {
+  const details: Record<string, unknown> = { status, path: pathOf(url) };
+  if (hostError) details.host_error = hostError;
+  if (status === 0) return new ApiError(0, SERVER_UNREACHABLE, UNREACHABLE_OFFLINE, details);
+  if (status === 408 || status === 504)
+    return new ApiError(status, SERVER_TIMEOUT, "The server took too long to answer. Try again; if it keeps happening, try something smaller.", details);
+  if (status === 413) return new ApiError(status, "PAYLOAD_TOO_LARGE", "That's more than this server accepts in one go. Try a smaller file.", details);
+  if (status === 429) return new ApiError(status, "RATE_LIMITED", "Too many requests in a short time. Wait a moment and try again.", details);
+  if (status === 401) return new ApiError(status, "UNAUTHENTICATED", "Your session has expired. Please sign in again.", details);
+  if (status === 404 || status === 405 || status === 200) return new ApiError(status, SERVER_UNREACHABLE, UNREACHABLE_HERE, details);
+  return new ApiError(status, SERVER_UNREACHABLE, UNREACHABLE_NOW, details);
+}
+
+export async function toApiError(response: Response, url: string = response.url): Promise<ApiError> {
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    text = "";
   }
-  return new ApiError(response.status, code, message, details);
+  const envelope = envelopeOf(text, response);
+  if (!envelope) return notFromServer(response.status, url, response.headers.get("x-vercel-error"));
+  return new ApiError(response.status, envelope.code, envelope.message, envelope.details);
+}
+
+function isHtml(response: Response): boolean {
+  return (response.headers.get("content-type") ?? "").toLowerCase().includes("text/html");
 }
 
 interface RequestOptions {
@@ -131,21 +164,25 @@ async function send(options: RequestOptions): Promise<Response> {
     payload = JSON.stringify(options.body);
   }
 
+  const url = buildUrl(options.path, options.params);
   let response: Response;
   try {
-    response = await fetch(buildUrl(options.path, options.params), {
+    response = await fetch(url, {
       method: options.method,
       headers,
       body: payload,
       signal: options.signal,
     });
   } catch (cause) {
-    if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
-    throw new ApiError(0, "NETWORK_ERROR", "Could not reach the QueryFlow API. Check your connection and that the server is running.");
+    if ((cause instanceof DOMException || cause instanceof Error) && cause.name === "AbortError") throw cause;
+    throw notFromServer(0, url);
   }
 
+  // A web page instead of data: the address answered with the app's own page (no server behind /api).
+  if (response.ok && isHtml(response)) throw notFromServer(200, url);
+
   if (!response.ok) {
-    const error = await toApiError(response);
+    const error = await toApiError(response, url);
     // INVALID_CREDENTIALS is also a 401 but is a form error, not an expired session.
     if (response.status === 401 && error.code !== "INVALID_CREDENTIALS" && token) {
       setToken(null);
@@ -164,7 +201,7 @@ async function json<T>(options: RequestOptions): Promise<T> {
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new ApiError(response.status, "INVALID_RESPONSE", "The server returned a response that is not valid JSON.");
+    throw notFromServer(200, buildUrl(options.path, options.params));
   }
 }
 

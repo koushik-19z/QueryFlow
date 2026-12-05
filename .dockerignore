@@ -43,6 +43,11 @@ infra/docker
 infra/scripts
 docker-compose.yml
 render.yaml
+vercel.json
+.vercelignore
+api
+/requirements.txt
+.python-version
 README.md
 LICENSE
 **/*.log

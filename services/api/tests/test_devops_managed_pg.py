@@ -161,6 +161,15 @@ def test_managed_provisioning_with_a_non_superuser_admin(cluster):
     # 3. Idempotent.
     assert bootstrap.provision_managed(_settings(admin_url)) == urls
 
+    # 3b. Query parameters of the admin URL (sslmode, channel_binding, ... on hosted providers)
+    #     are kept in every derived URL, and provisioning connects with them.
+    with_params = bootstrap.provision_managed(_settings(admin_url + "?sslmode=prefer&application_name=qf-test"))
+    for key, value in with_params.items():
+        assert make_url(value).query == {"sslmode": "prefer", "application_name": "qf-test"}, key
+        assert make_url(value).set(query={}) == make_url(urls[key]), key
+    with psycopg.connect(_conninfo(with_params["TARGET_READER_URL"]), autocommit=True) as reader:
+        assert reader.execute("SELECT current_setting('application_name')").fetchone()[0] == "qf-test"
+
     # 4. Target content and role attributes.
     with psycopg.connect(_conninfo(urls["TARGET_OWNER_URL"]), autocommit=True) as owner:
         assert owner.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user").fetchone()[0] is False

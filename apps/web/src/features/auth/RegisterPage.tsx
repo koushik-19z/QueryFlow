@@ -5,6 +5,7 @@ import type { RegisterRequest } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { useDocumentTitle } from "@/lib/hooks";
 import { AuthLayout } from "./AuthLayout";
+import { isServerProblem, ServerStatusNotice, useServerStatus } from "./ServerStatus";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -20,7 +21,10 @@ export default function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  const emailError = !email.trim() ? "Enter your email address." : !EMAIL_PATTERN.test(email.trim()) ? "Enter a valid email address." : null;
+  const server = useServerStatus();
+  const serverProblem = error && isServerProblem(error) ? error : !error ? server.problem : null;
+
+  const emailError =!email.trim() ? "Enter your email address." : !EMAIL_PATTERN.test(email.trim()) ? "Enter a valid email address." : null;
   const passwordError = password.length < 8 ? "Use at least 8 characters." : password.length > 128 ? "Use at most 128 characters." : null;
 
   async function submit(event: FormEvent) {
@@ -53,8 +57,16 @@ export default function RegisterPage() {
         </>
       }
     >
+      <ServerStatusNotice
+        error={serverProblem}
+        retrying={server.checking}
+        onRetry={() => {
+          setError(null);
+          server.recheck();
+        }}
+      />
       <form onSubmit={submit} className="space-y-4" noValidate>
-        <ErrorBanner error={error} />
+        <ErrorBanner error={error && !isServerProblem(error) ? error : null} />
         <Field label="Name" htmlFor="reg-name" hint="Optional. We use it to greet you.">
           <Input id="reg-name" autoComplete="name" value={displayName} maxLength={120} onChange={(e) => setDisplayName(e.target.value)} placeholder="Ayesha Rahman" autoFocus />
         </Field>

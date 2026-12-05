@@ -52,11 +52,11 @@ def asset_content(asset_id: str, db: Session = Depends(get_db), user: User = Dep
         require_workspace_role(db, user, asset.workspace_id, "viewer")
     except NotFoundError:
         raise NotFoundError("asset", asset_id) from None
-    path = svc.path_for(asset.object_key)
-    if not path.is_file():
+    content = svc.read_stored_image(asset)
+    if content is None:
         raise NotFoundError("asset", asset_id)
     return Response(
-        content=path.read_bytes(), media_type="image/png",
+        content=content, media_type="image/png",
         headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff",
                  "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'; sandbox"},
     )

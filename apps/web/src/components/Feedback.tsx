@@ -124,6 +124,10 @@ export function productVoice(text: string): string {
 const CODE_TITLES: Record<string, string> = {
   NETWORK_ERROR: "Can't reach the server",
   API_UNAVAILABLE: "The server is unavailable",
+  SERVER_UNREACHABLE: "Can't reach the QueryFlow server",
+  SERVER_TIMEOUT: "The server took too long",
+  SERVICE_NOT_CONFIGURED: "QueryFlow isn't set up yet",
+  SERVICE_UNAVAILABLE: "The database isn't answering yet",
   UNAUTHENTICATED: "Your session ended",
   INVALID_CREDENTIALS: "Sign-in didn't work",
   INSUFFICIENT_ROLE: "Your role can't do this",
@@ -179,7 +183,20 @@ export interface ErrorInfo {
   code: string | null;
   /** Extra lines derived from the envelope's `details` (violations, field errors, hints...). */
   lines: string[];
+  /** Technical facts for a support conversation (HTTP status, address, server note), shown behind "Details for support". */
+  support: string[];
   retryable: boolean;
+}
+
+/** Technical facts from an error's details, kept out of the main message. */
+export function supportLines(details: Record<string, unknown> | undefined): string[] {
+  const d = details ?? {};
+  const out: string[] = [];
+  if (typeof d.status === "number") out.push(d.status === 0 ? "No answer (network)" : `HTTP status: ${d.status}`);
+  if (typeof d.path === "string" && d.path) out.push(`Address: ${d.path}`);
+  if (typeof d.host_error === "string" && d.host_error) out.push(`Host response: ${d.host_error}`);
+  if (typeof d.server_note === "string" && d.server_note) out.push(`Server note: ${plainLanguage(d.server_note)}`);
+  return out;
 }
 
 /** Friendly names for request fields that the server reports by their JSON name. */
@@ -234,9 +251,10 @@ export function describeError(error: unknown): ErrorInfo {
   if (isApiError(error)) {
     const friendly = FRIENDLY_MESSAGES[error.code];
     const retryable = error.status === 0 || error.status >= 500 || error.status === 408 || error.status === 429;
+    const support = supportLines(error.details);
     if (friendly) {
       const lines = typeof error.details?.request_id === "string" ? [`Reference: ${error.details.request_id}`] : [];
-      return { title: CODE_TITLES[error.code] ?? "Request failed", message: friendly, code: error.code, lines, retryable };
+      return { title: CODE_TITLES[error.code] ?? "Request failed", message: friendly, code: error.code, lines, support, retryable };
     }
 
     const lines: string[] = [];
@@ -305,23 +323,32 @@ export function describeError(error: unknown): ErrorInfo {
       message,
       code: error.code,
       lines: lines.map(plainLanguage),
+      support,
       retryable,
     };
   }
-  if (error instanceof Error) return { title: "Something went wrong", message: plainLanguage(error.message || "Unexpected error."), code: null, lines: [], retryable: true };
-  if (typeof error === "string" && error) return { title: "Something went wrong", message: plainLanguage(error), code: null, lines: [], retryable: true };
-  return { title: "Something went wrong", message: "Unexpected error.", code: null, lines: [], retryable: true };
+  if (error instanceof Error) return { title: "Something went wrong", message: plainLanguage(error.message || "Unexpected error."), code: null, lines: [], support: [], retryable: true };
+  if (typeof error === "string" && error) return { title: "Something went wrong", message: plainLanguage(error), code: null, lines: [], support: [], retryable: true };
+  return { title: "Something went wrong", message: "Unexpected error.", code: null, lines: [], support: [], retryable: true };
 }
 
-/** The internal error code, tucked behind a small disclosure for support conversations. */
-function SupportDetails({ code, className }: { code: string | null; className?: string }) {
-  if (!isDisplayableCode(code)) return null;
+/** The internal error code (and technical facts), tucked behind a small disclosure for support conversations. */
+export function SupportDetails({ code, support = [], className }: { code: string | null; support?: string[]; className?: string }) {
+  const showCode = isDisplayableCode(code);
+  if (!showCode && support.length === 0) return null;
   return (
     <details className={cn("mt-1.5 text-2xs text-subtle", className)}>
       <summary className="cursor-pointer select-none rounded-full hover:text-muted">Details for support</summary>
-      <p className="mt-1">
-        Error code: <span className="font-mono">{code}</span>
-      </p>
+      {showCode && (
+        <p className="mt-1">
+          Error code: <span className="font-mono">{code}</span>
+        </p>
+      )}
+      {support.map((line, i) => (
+        <p key={i} className="mt-0.5 break-words font-mono">
+          {line}
+        </p>
+      ))}
     </details>
   );
 }
@@ -356,7 +383,7 @@ export function ErrorBanner({ error, title, onRetry, className, children }: Erro
             </ul>
           )}
           {children}
-          <SupportDetails code={info.code} />
+          <SupportDetails code={info.code} support={info.support} />
         </div>
         {onRetry && (
           <Button size="sm" variant="secondary" icon={<RotateCw />} onClick={onRetry}>
@@ -394,7 +421,7 @@ export function ErrorState({ error, title, onRetry, className }: ErrorStateProps
           ))}
         </ul>
       )}
-      <SupportDetails code={info.code} className="mt-2" />
+      <SupportDetails code={info.code} support={info.support} className="mt-2" />
       {onRetry && (
         <Button className="mt-4" icon={<RotateCw />} onClick={onRetry}>
           Try again

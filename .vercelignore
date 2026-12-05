@@ -1,0 +1,17 @@
+# Files Vercel does not need to upload. apps/ and services/ must stay: the web build and the
+# Python function are made from them.
+.env
+.env.*
+!.env.example
+.qf-data
+.qf-data-test
+.ruff_cache
+.pytest_cache
+**/__pycache__
+**/node_modules
+apps/web/dist
+evals
+docs
+services/api/tests
+infra/docker
+infra/scripts

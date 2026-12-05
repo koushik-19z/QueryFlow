@@ -7,10 +7,12 @@ Attribute names are the lower-case form of the keys in docs/API.md section 6.
 from __future__ import annotations
 
 import os
+import tempfile
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_VERSION = "0.1.0"
@@ -22,6 +24,47 @@ PLACEHOLDER_SECRET_KEYS: frozenset[str] = frozenset(
     {"", DEFAULT_SECRET_KEY, "local-compose-only-secret-key-change-me"}
 )
 UPLOAD_ALLOWED_TYPES: tuple[str, ...] = ("image/png", "image/jpeg", "image/webp", "image/gif")
+
+# Serverless hosts (Vercel) accept request bodies up to 4.5 MB, so uploads are capped below that.
+SERVERLESS_MAX_UPLOAD_MB = 4
+# Database URLs injected by hosting platforms, used as the managed-mode admin URL when nothing
+# QueryFlow-specific is configured. Direct (unpooled) URLs come first: provisioning and
+# migrations use session-level advisory locks, which a transaction-mode pooler breaks.
+ADMIN_URL_FALLBACK_KEYS: tuple[str, ...] = (
+    "DATABASE_URL_UNPOOLED",       # Neon (Vercel Marketplace)
+    "POSTGRES_URL_NON_POOLING",    # Vercel Postgres / Neon legacy names
+    "DATABASE_URL",                # Neon pooled, Heroku, Railway, ...
+    "POSTGRES_URL",
+)
+
+
+def is_serverless_env(environ: Mapping[str, str] | None = None) -> bool:
+    """True on Vercel (it sets VERCEL=1 at build and run time) or when QF_SERVERLESS=1."""
+    env = os.environ if environ is None else environ
+    flag = str(env.get("QF_SERVERLESS", "")).strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    if flag in ("0", "false", "no", "off"):
+        return False
+    return bool(str(env.get("VERCEL", "")).strip())
+
+
+def platform_admin_url(environ: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """(url, env var name) of the first platform-injected database URL, or ("", "").
+    A custom Neon prefix (for example STORAGE_DATABASE_URL_UNPOOLED) is found as a last resort."""
+    env = os.environ if environ is None else environ
+    for key in ADMIN_URL_FALLBACK_KEYS:
+        value = str(env.get(key) or "").strip()
+        if value:
+            return value, key
+    for suffix in ("_DATABASE_URL_UNPOOLED", "_POSTGRES_URL_NON_POOLING", "_DATABASE_URL"):
+        for key in sorted(k for k in env if k.upper().endswith(suffix)):
+            if key.upper().startswith(("QF_", "PLATFORM_", "TARGET_")):
+                continue
+            value = str(env.get(key) or "").strip()
+            if value.startswith(("postgres://", "postgresql://", "postgresql+")):
+                return value, key
+    return "", ""
 
 
 def _find_repo_root() -> Path:
@@ -71,6 +114,9 @@ class Settings(BaseSettings):
     qf_admin_database_url: str = ""
     qf_data_dir: str = ""
     qf_seed_demo: bool = True
+    # Serverless host (Vercel): read-only code directory, one short-lived instance per burst of
+    # traffic, 4.5 MB request bodies. Detected from VERCEL; QF_SERVERLESS=1/0 forces it.
+    qf_serverless: bool = False
 
     # Model provider
     model_provider: str = "gemini"
@@ -88,6 +134,9 @@ class Settings(BaseSettings):
     upload_max_pixels: int = 40_000_000
     upload_dir: str = ""
     retain_uploads_days: int = 30
+    # Also keep uploaded files (images, import staging) in the platform database, so another
+    # server instance can read them. Unset = on for serverless hosts, off elsewhere.
+    store_uploads_in_db: bool | None = None
     retain_sql_text: bool = True
     retain_prompts: bool = True
 
@@ -119,9 +168,38 @@ class Settings(BaseSettings):
     def _strip(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else ("" if value is None else value)
 
+    # Name of the platform variable the admin URL was taken from ("" when set explicitly).
+    _admin_url_source: str = PrivateAttr(default="")
+
+    @property
+    def admin_url_source(self) -> str:
+        return self._admin_url_source
+
     def model_post_init(self, __context: object) -> None:
+        if is_serverless_env():
+            self.qf_serverless = True
+        if self.qf_serverless:
+            # The deployed code directory is read-only; only the temp directory is writable.
+            self.qf_embedded_pg = False
+            self.upload_max_mb = max(1, min(self.upload_max_mb, SERVERLESS_MAX_UPLOAD_MB))
+            self.import_max_mb = max(1, min(self.import_max_mb, SERVERLESS_MAX_UPLOAD_MB))
+        if self.store_uploads_in_db is None:
+            self.store_uploads_in_db = self.qf_serverless
+        # Platform-injected database URLs (DATABASE_URL, POSTGRES_URL, ...) are only picked up on a
+        # serverless host. Elsewhere those generic names often point at an unrelated database (a
+        # developer shell, a CI runner), and managed provisioning creates roles and revokes PUBLIC
+        # CONNECT on the database it is given.
+        if (self.qf_serverless and not self.qf_embedded_pg and not self.qf_admin_database_url
+                and not self.platform_database_url):
+            url, source = platform_admin_url()
+            if url:
+                self.qf_admin_database_url = url
+                self._admin_url_source = source
         if not self.qf_data_dir:
-            self.qf_data_dir = str(REPO_ROOT / ".qf-data")
+            if self.qf_serverless or not os.access(REPO_ROOT, os.W_OK):
+                self.qf_data_dir = str(Path(tempfile.gettempdir()) / "queryflow")
+            else:
+                self.qf_data_dir = str(REPO_ROOT / ".qf-data")
         if not self.upload_dir:
             self.upload_dir = str(Path(self.qf_data_dir) / "uploads")
         if not self.web_dist_dir:

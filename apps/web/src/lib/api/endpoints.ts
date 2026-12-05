@@ -186,8 +186,8 @@ export interface ReadinessResponse {
 }
 
 /** Readiness uses a raw fetch because 503 carries a normal body here, not the error envelope. */
-export async function getReadiness(): Promise<ReadinessResponse> {
-  const response = await fetch(`${API_BASE}/health/ready`, { headers: { Accept: "application/json" } });
+export async function getReadiness({ signal }: { signal?: AbortSignal } = {}): Promise<ReadinessResponse> {
+  const response = await fetch(`${API_BASE}/health/ready`, { headers: { Accept: "application/json" }, signal });
   const body: unknown = await response.json().catch(() => null);
   if (body && typeof body === "object" && "status" in body && "checks" in body) return body as ReadinessResponse;
   return { status: "degraded", checks: {} };

@@ -14,6 +14,9 @@ fastapi==0.165.1
 starlette==1.10.0
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
+# Required by fastapi; pinned because a future release may drop the deprecated
+# opentelemetry._logs module that fastapi imports, which would break start-up.
+opentelemetry-api==1.46.0
 
 # Validation / settings
 pydantic==2.14.4

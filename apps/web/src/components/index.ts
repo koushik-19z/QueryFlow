@@ -27,6 +27,8 @@ export {
   ErrorState,
   ErrorBanner,
   describeError,
+  SupportDetails,
+  supportLines,
   plainLanguage,
   productVoice,
   type SpinnerProps,

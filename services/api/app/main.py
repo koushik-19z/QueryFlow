@@ -125,6 +125,9 @@ def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None) or request_id_var.get() or str(uuid.uuid4())
+        if is_database_unavailable(exc):
+            log.warning("database unavailable on %s %s: %s", request.method, request.url.path, type(exc).__name__)
+            return database_unavailable_response(request_id)
         log.error(
             "unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__,
             exc_info=(type(exc), exc, exc.__traceback__),
@@ -133,6 +136,64 @@ def _install_error_handlers(app: FastAPI) -> None:
             500, "INTERNAL_ERROR", "Something went wrong on our side. Try again.",
             {"request_id": request_id}, {"X-Request-ID": request_id},
         )
+
+
+async def _ensure_ready(path: str) -> JSONResponse | None:
+    """Starts the databases on the first API request when the host sent no lifespan event,
+    and answers 503 with a plain explanation while the start-up is failing."""
+    if not path.startswith("/api/"):
+        return None
+    from app.db import bootstrap
+
+    if bootstrap.is_ready():
+        return None
+    from starlette.concurrency import run_in_threadpool
+
+    failure = await run_in_threadpool(bootstrap.ensure_bootstrapped)
+    if failure is None:
+        return None
+    retry = int(failure.get("retry_after_s") or 10)
+    details = {"server_note": failure.get("hint", ""), "retry_after_s": retry}
+    if failure.get("reason"):
+        details["reason"] = failure["reason"]
+    return error_response(503, failure["code"], failure["message"], details, {"Retry-After": str(retry)})
+
+
+DB_RETRY_AFTER_S = 5
+
+
+def is_database_unavailable(exc: BaseException) -> bool:
+    """True when ``exc`` means the database could not be reached (connection refused or lost,
+    server shut down, compute suspended) rather than a bug or a bad statement."""
+    import psycopg
+    from sqlalchemy import exc as sa_exc
+
+    if isinstance(exc, sa_exc.DBAPIError):
+        if exc.connection_invalidated:
+            return True
+        exc = exc.orig if exc.orig is not None else exc
+    if isinstance(exc, (sa_exc.TimeoutError, sa_exc.DisconnectionError, psycopg.InterfaceError)):
+        return True
+    if not isinstance(exc, psycopg.OperationalError):
+        return False
+    # OperationalError also covers statement timeouts and lock timeouts (57014, 55P03): those
+    # are not outages. Connection failures carry no SQLSTATE (client side) or class 08; 57P01-03
+    # are shutdowns / "cannot connect now"; 53300 is "too many connections".
+    sqlstate = getattr(exc, "sqlstate", None) or ""
+    return not sqlstate or sqlstate.startswith("08") or sqlstate in {"57P01", "57P02", "57P03", "53300"}
+
+
+def database_unavailable_response(request_id: str | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(DB_RETRY_AFTER_S)}
+    if request_id:
+        headers["X-Request-ID"] = request_id
+    return error_response(
+        503, "SERVICE_UNAVAILABLE",
+        "QueryFlow couldn't connect to its database. Wait a few seconds and try again.",
+        {"server_note": "The database stopped answering after the server had started.",
+         "retry_after_s": DB_RETRY_AFTER_S},
+        headers,
+    )
 
 
 def _install_middleware(app: FastAPI) -> None:
@@ -147,7 +208,8 @@ def _install_middleware(app: FastAPI) -> None:
         started = time.perf_counter()
         status = 500
         try:
-            response: Response = await call_next(request)
+            not_ready = await _ensure_ready(request.url.path) if request.method != "OPTIONS" else None
+            response: Response = not_ready if not_ready is not None else await call_next(request)
             status = response.status_code
             response.headers["X-Request-ID"] = request_id
             response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -230,8 +292,14 @@ async def lifespan(app: FastAPI):
     from app.db import bootstrap
 
     configure_logging(get_settings().log_level)
-    await run_in_threadpool(bootstrap.bootstrap)
-    log.info("QueryFlow API %s ready (env=%s)", APP_VERSION, get_settings().app_env)
+    # A failed start does not stop the process: API requests answer 503 with a plain
+    # explanation (and retry the start-up) instead, and /api/v1/health reports the failure.
+    failure = await run_in_threadpool(bootstrap.ensure_bootstrapped)
+    if failure is None:
+        log.info("QueryFlow API %s ready (env=%s)", APP_VERSION, get_settings().app_env)
+    else:
+        log.error("QueryFlow API %s started WITHOUT a working database (%s): %s",
+                  APP_VERSION, failure["code"], failure.get("hint", ""))
     try:
         yield
     finally:

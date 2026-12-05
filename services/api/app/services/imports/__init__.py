@@ -469,7 +469,14 @@ def _load_stored(db: Session, ctx: ConnectionContext, import_id: str) -> tuple[U
         raise NotFoundError("import", import_id, message="That import was not found or has expired. Upload the "
                                                          "file again.")
     try:
-        stored = json.loads(_path_for(asset.object_key).read_text(encoding="utf-8"))
+        try:
+            raw = _path_for(asset.object_key).read_bytes()
+        except OSError:
+            # Handled by another server instance (serverless): use the database copy.
+            if asset.content is None:
+                raise
+            raw = asset.content
+        stored = json.loads(raw.decode("utf-8"))
         if not isinstance(stored.get("headers"), list) or not isinstance(stored.get("rows"), list):
             raise ValueError
     except (OSError, ValueError):
@@ -540,6 +547,7 @@ def preview_import(db: Session, ctx: ConnectionContext, *, file_name: str, data:
         id=asset_id, workspace_id=ctx.workspace_id, uploaded_by=ctx.user.id, kind="import", object_key=object_key,
         file_name=safe_name, file_type=parsed.file_type, size_bytes=len(data),
         checksum="sha256:" + hashlib.sha256(stored).hexdigest(), retention_until=now + IMPORT_TTL, created_at=now,
+        content=stored if settings.store_uploads_in_db else None,
     )
     db.add(asset)
     try:

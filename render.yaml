@@ -7,10 +7,11 @@
 #   - the database Render creates becomes the QueryFlow platform database;
 #   - at startup the app creates a second database "university" in the same
 #     instance, loads infra/sql/*.sql into it, creates the queryflow_reader and
-#     queryflow_writer roles (passwords derived from APP_SECRET_KEY) and revokes
-#     their access to the platform database.
+#     queryflow_writer roles (passwords derived from the database password) and
+#     revokes their access to the platform database.
 #   This needs the Render database user to hold CREATEDB and CREATEROLE. If your
-#   plan does not grant them the app stops at startup with a message that says so;
+#   plan does not grant them the service stays up but /api/v1/health answers 503
+#   with a note that says so, and Render's health check marks the deploy as failed;
 #   docs/DEPLOYMENT.md describes the fallback (explicit URLs).
 #
 # THIS IS A PROTOTYPE. Deploy it for demos with the seeded University data only.

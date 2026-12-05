@@ -20,7 +20,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from app.core.config import get_settings
 from app.core.errors import ForbiddenError, ServiceUnavailableError
 from app.core.logging import get_logger
-from app.db.session import normalize_db_url
+from app.db.session import connect_timeout_s, engine_pool_kwargs, normalize_db_url
 
 if TYPE_CHECKING:  # pragma: no cover
     from app.models import DbConnection
@@ -80,17 +80,13 @@ def get_target_engine(target_key: str, role: TargetRole) -> Engine:
             return cached[1]
         if cached is not None:
             cached[1].dispose()
-        connect_args: dict = {"application_name": f"queryflow-{role}", "connect_timeout": 5}
+        connect_args: dict = {"application_name": f"queryflow-{role}", "connect_timeout": connect_timeout_s(5)}
         if role == "reader":
             # Defence in depth on top of the role-level default and BEGIN READ ONLY.
             connect_args["options"] = "-c default_transaction_read_only=on"
         engine = create_engine(
             url,
-            pool_size=5,
-            max_overflow=5,
-            pool_pre_ping=True,
-            pool_recycle=1800,
-            pool_timeout=10,
+            **engine_pool_kwargs(pool_size=5, max_overflow=5, pool_timeout=10),
             connect_args=connect_args,
         )
         _engines[key] = (url, engine)
