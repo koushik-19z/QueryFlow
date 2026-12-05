@@ -50,7 +50,14 @@ jobs:
       # The runner context is not available in job-level env, so set the data dir here.
       - name: Set data directory
         shell: bash
-        run: echo "QF_DATA_DIR=${RUNNER_TEMP}/qf-data" >> "$GITHUB_ENV"
+        run: |
+          # On Windows runners initdb cannot change permissions under RUNNER_TEMP (D: drive),
+          # so use the user profile there.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "QF_DATA_DIR=${USERPROFILE}\\qf-data" >> "$GITHUB_ENV"
+          else
+            echo "QF_DATA_DIR=${RUNNER_TEMP}/qf-data" >> "$GITHUB_ENV"
+          fi
 
       - uses: actions/setup-python@v5
         with:

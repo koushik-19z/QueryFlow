@@ -99,6 +99,10 @@ def cluster(tmp_path_factory):
 
 def test_managed_provisioning_with_a_non_superuser_admin(cluster):
     base = cluster
+    if str(base["host"]).startswith("/"):
+        # On Linux/macOS pgserver listens on a unix socket only. Managed mode takes a
+        # TCP URL (QF_ADMIN_DATABASE_URL), so this end-to-end check needs a TCP cluster.
+        pytest.skip("embedded PostgreSQL is socket-only on this platform; managed mode needs a TCP host")
 
     # 1. An admin role without CREATEROLE gets an actionable error (roles do not exist yet).
     limited_url = bootstrap._url(base, "qf_limited", "limited-pw", "qf_limited_platform")
